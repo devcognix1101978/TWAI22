@@ -24,17 +24,17 @@ Every agent's status is **derived from real subsystem health** (feed messages, c
 | Route | Module | Agent | Data source |
 |---|---|---|---|
 | `/` | Command Centre (AI Core, agent grid, sessions, watchlist, connectivity) | Core | All of the below |
-| `/markets`, `/markets/[symbol]` | Crypto, FX, India (NSE/BSE/MCX) boards and symbol charts | Market Data AI | Binance WebSocket + REST, ECB via Frankfurter, Zerodha Kite Connect |
+| `/markets`, `/markets/[symbol]` | Crypto, FX, India (NSE/BSE/MCX) boards and symbol charts | Market Data AI | Binance WebSocket + REST, ECB via Frankfurter, Angel One SmartAPI or Zerodha Kite Connect |
 | `/strategies` | Rule-based strategy builder with templates | Strategy AI | Local store |
 | `/backtest` | Historical simulation engine with metrics | Backtesting AI | Binance klines / Kite historical |
 | `/paper` | Paper trading: order ticket, blotter, account | Execution AI | Local paper engine on live prices |
-| `/portfolio` | Paper book + broker holdings and positions | Portfolio AI | Paper store, Kite portfolio API |
+| `/portfolio` | Paper book + broker holdings | Portfolio AI | Paper store, Angel One / Kite holdings |
 | `/risk` | Exposure, concentration, drawdown surveillance | Risk AI | Paper book + live prices |
 | `/research` | Indicator studies and quantitative research | Research AI | Binance klines |
 | `/system` | Feed health, latency, reconnects, recovery | System AI | Health store |
 | `/settings` | Theme, broker connection, preferences | — | `/api/status` |
 
-Server APIs (`src/app/api`): `broker/kite/{login,callback,logout,quote,historical,instruments,portfolio,orders,ticker-auth}`, `explain` (optional Gemini plain-language backtest explanation), `status` (booleans only, never key material).
+Server APIs (`src/app/api`): `broker/angel/{login,logout,quote,historical,instruments,portfolio}`, `broker/kite/{login,callback,logout,quote,historical,instruments,portfolio,orders,ticker-auth}`, `explain` (optional Gemini plain-language backtest explanation), `status` (booleans only, never key material).
 
 ## Getting started
 
@@ -44,7 +44,14 @@ cp .env.example .env.local   # fill in only what you use
 pnpm dev                     # http://localhost:3000
 ```
 
-Crypto (Binance) and FX (ECB) work with **no keys**. India markets and live orders need a Zerodha Kite Connect app; set its redirect URL to `<origin>/api/broker/kite/callback`. Live order placement stays **off** unless `KITE_ENABLE_LIVE_ORDERS=true`.
+Crypto (Binance) and FX (ECB) work with **no keys**.
+
+India markets (NSE, BSE, MCX) come from your own broker API, whichever is connected:
+
+- **Angel One SmartAPI (free, includes market data):** create an app at smartapi.angelbroking.com, enable TOTP, set `ANGEL_API_KEY` and `SESSION_SECRET`, then sign in daily in Settings with client ID, MPIN and TOTP. Quotes poll every 5 s (SmartAPI allows 1 quote request/s, 50 symbols each); candles and holdings included. Instruments resolve from Angel's public instrument master, including MCX front-month futures.
+- **Zerodha Kite Connect (₹500/month for data):** set its redirect URL to `<origin>/api/broker/kite/callback`. Live order placement stays **off** unless `KITE_ENABLE_LIVE_ORDERS=true`.
+
+A connected broker takes priority; with both connected, Angel One feeds the India boards.
 
 ## Scripts
 
@@ -57,7 +64,7 @@ Crypto (Binance) and FX (ECB) work with **no keys**. India markets and live orde
 | `pnpm test:e2e` | Playwright: every route × dark/light × mobile/tablet/laptop/desktop-XL, axe WCAG 2.2 AA scan, overflow check, screenshots |
 | `pnpm check:feeds` | Pings the real public feeds and reports HTTP status and latency |
 
-CI (`.github/workflows/ci.yml`) runs typecheck, lint, unit tests, build and the e2e suite on every push and PR, and uploads the Playwright report with screenshots of both themes.
+CI (`.github/workflows/ci.yml`) runs typecheck, lint, unit tests, build and the e2e suite on every push and PR, and uploads the Playwright report with screenshots of both themes. `deploy.yml` deploys `main` to Vercel (region `bom1`, Mumbai) once the repo has `VERCEL_TOKEN`, `VERCEL_ORG_ID` and `VERCEL_PROJECT_ID` secrets.
 
 ## Aurora AI design system
 
@@ -79,7 +86,8 @@ CI (`.github/workflows/ci.yml`) runs typecheck, lint, unit tests, build and the 
 ## Limitations
 
 - `api.binance.com` returns HTTP 451 from some regions (including US-hosted servers); the app falls back to `data-api.binance.vision` automatically.
-- Live India data and live orders require your own Kite Connect subscription and a daily login (Kite tokens expire each day).
+- Live India data needs your own Angel One SmartAPI app (free) or Kite Connect subscription, plus a daily sign-in. Live order placement is implemented for Kite only and is off by default; Angel One is data, candles and holdings.
+- Angel One quotes refresh by REST polling (5 s); its WebSocket 2.0 stream is not wired in yet.
 - Strategies, settings and the paper book persist in the browser (localStorage); there is no server database yet.
 - The Gemini explanation is optional and only appears when `GEMINI_API_KEY` is set.
 - The app uses server API routes, so it needs a Node host (Vercel, Render, a VM); GitHub Pages can only serve static files and cannot run it.

@@ -35,7 +35,7 @@ export function useAgentInputs(): AgentInputs | null {
       strategies,
       backtest,
       research,
-      broker: status ? status.kite : null,
+      broker: status ? status.india : null,
       paper: {
         openOrders: paper.orders.filter((o) => o.status === "open").length,
         positions,

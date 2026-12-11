@@ -10,7 +10,7 @@ import type { Holding } from "@/lib/brokers/types";
 import { formatINR, formatPercent, formatPrice, formatSigned } from "@/lib/format";
 import { useMounted } from "@/lib/hooks/useNow";
 import { usePaperValuation } from "@/lib/hooks/usePaperValuation";
-import { useBroker } from "@/lib/store/broker";
+import { PROVIDER_LABEL, useBroker } from "@/lib/store/broker";
 import { cn } from "@/components/ui/cn";
 
 function Allocation() {
@@ -57,18 +57,24 @@ function DailyPnl() {
   );
 }
 
+function ProviderName() {
+  const p = useBroker((s) => s.status?.india.provider);
+  return <>{p ? PROVIDER_LABEL[p] : "Broker"}</>;
+}
+
 function BrokerHoldings() {
   const [state, setState] = useState<{ kind: "loading" } | { kind: "ok"; holdings: Holding[]; at: number } | { kind: "error"; message: string }>({ kind: "loading" });
-  const connected = useBroker((s) => Boolean(s.status?.kite.connected));
+  const connected = useBroker((s) => Boolean(s.status?.india.connected));
+  const provider = useBroker((s) => s.status?.india.provider ?? "kite");
   useEffect(() => {
     if (!connected) return;
-    fetch("/api/broker/kite/portfolio", { cache: "no-store" })
+    fetch(`/api/broker/${provider}/portfolio`, { cache: "no-store" })
       .then(async (r) => {
         const b = await r.json();
         setState(r.ok ? { kind: "ok", holdings: b.holdings, at: b.fetchedAt } : { kind: "error", message: b.error?.message ?? `HTTP ${r.status}` });
       })
       .catch((e: Error) => setState({ kind: "error", message: e.message }));
-  }, [connected]);
+  }, [connected, provider]);
   const cols: Column<Holding>[] = [
     { key: "s", header: "Symbol", sortValue: (h) => h.tradingsymbol, cell: (h) => <span className="num font-semibold">{h.tradingsymbol}</span> },
     { key: "q", header: "Qty", align: "right", cell: (h) => <span className="num">{h.quantity}</span> },
@@ -81,7 +87,7 @@ function BrokerHoldings() {
   return (
     <div>
       <div className="flex justify-end px-3 py-1.5"><AsOf ts={state.at} staleAfterMs={300_000} /></div>
-      <Table columns={cols} rows={state.holdings} rowKey={(h) => `${h.exchange}:${h.tradingsymbol}`} caption="Kite holdings" empty="No holdings in your Kite account." />
+      <Table columns={cols} rows={state.holdings} rowKey={(h) => `${h.exchange}:${h.tradingsymbol}`} caption={`${PROVIDER_LABEL[provider]} holdings`} empty={`No holdings in your ${PROVIDER_LABEL[provider]} account.`} />
     </div>
   );
 }
@@ -104,7 +110,7 @@ export function PortfolioView() {
         <Panel title="Realised P&L by day" eyebrow="Paper" padded={false}><DailyPnl /></Panel>
         <Panel title="Recent fills" eyebrow="Paper" padded={false}><FillsTable limit={8} /></Panel>
       </div>
-      <Panel title="Broker holdings" eyebrow={<span className="inline-flex items-center gap-2">Zerodha Kite <Badge tone="neutral">Live account</Badge></span>} padded={false}>
+      <Panel title="Broker holdings" eyebrow={<span className="inline-flex items-center gap-2"><ProviderName /> <Badge tone="neutral">Live account</Badge></span>} padded={false}>
         <BrokerGate what="Your broker holdings">
           <BrokerHoldings />
         </BrokerGate>

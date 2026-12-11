@@ -1,8 +1,20 @@
 "use client";
 import { create } from "zustand";
 
+export type IndiaProvider = "kite" | "angel";
+
+export interface BrokerLinkStatus {
+  configured: boolean;
+  connected: boolean;
+  userName: string | null;
+  liveOrdersEnabled: boolean;
+}
+
 export interface ServerStatus {
-  kite: { configured: boolean; connected: boolean; userName: string | null; liveOrdersEnabled: boolean };
+  kite: BrokerLinkStatus;
+  angel: BrokerLinkStatus;
+  /** The broker currently feeding NSE / BSE / MCX (null when none is configured). */
+  india: BrokerLinkStatus & { provider: IndiaProvider | null };
   gemini: { configured: boolean; model: string | null };
   checkedAt: number;
 }
@@ -30,3 +42,11 @@ export const useBroker = create<BrokerState>((set) => ({
     }
   },
 }));
+
+export const PROVIDER_LABEL: Record<IndiaProvider, string> = { kite: "Zerodha Kite", angel: "Angel One" };
+
+/** Where a disconnected provider signs in: Kite redirects; Angel One signs in on the Settings form. */
+export const PROVIDER_LOGIN_HREF: Record<IndiaProvider, string> = {
+  kite: "/api/broker/kite/login",
+  angel: "/settings#angel-login",
+};

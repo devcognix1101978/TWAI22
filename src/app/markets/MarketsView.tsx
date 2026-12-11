@@ -45,12 +45,12 @@ export function MarketsView() {
           <div className="grid grid-cols-1 gap-4 2xl:grid-cols-2">
             <Panel title="NSE" eyebrow="National Stock Exchange" actions={<Session ex="NSE" label="NSE" />} padded={false}>
               <BrokerGate what="NSE market data">
-                <KiteEquityBoard instruments={NSE_WATCH} caption="NSE quotes from Kite Connect" venue="nse" />
+                <KiteEquityBoard instruments={NSE_WATCH} caption="NSE quotes from your broker" venue="nse" />
               </BrokerGate>
             </Panel>
             <Panel title="BSE" eyebrow="BSE Ltd" actions={<Session ex="BSE" label="BSE" />} padded={false}>
               <BrokerGate what="BSE market data">
-                <KiteEquityBoard instruments={BSE_WATCH} caption="BSE quotes from Kite Connect" venue="bse" />
+                <KiteEquityBoard instruments={BSE_WATCH} caption="BSE quotes from your broker" venue="bse" />
               </BrokerGate>
             </Panel>
           </div>

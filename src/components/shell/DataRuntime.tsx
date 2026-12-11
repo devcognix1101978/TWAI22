@@ -110,12 +110,20 @@ export function DataRuntime() {
       const upsert = useHealth.getState().upsert;
       if (!s.status) {
         upsert("kite", { status: "error", lastError: s.error });
+        upsert("angel", { status: "error", lastError: s.error });
         return;
       }
       const k = s.status.kite;
       upsert("kite", {
         status: !k.configured ? "not_configured" : k.connected ? "connected" : "degraded",
         lastError: k.configured && !k.connected ? "Login required (tokens expire daily at 06:00 IST)" : null,
+        latencyMs: performance.now() - t0,
+        latencyLabel: "status round-trip",
+      });
+      const a = s.status.angel;
+      upsert("angel", {
+        status: !a.configured ? "not_configured" : a.connected ? "connected" : "degraded",
+        lastError: a.configured && !a.connected ? "Sign-in required (sessions end at midnight IST)" : null,
         latencyMs: performance.now() - t0,
         latencyLabel: "status round-trip",
       });

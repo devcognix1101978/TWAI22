@@ -2,7 +2,7 @@
 import Link from "next/link";
 import type { AgentState } from "@/lib/agents";
 import { useAgents } from "@/lib/hooks/useAgents";
-import { useBroker } from "@/lib/store/broker";
+import { PROVIDER_LABEL, useBroker } from "@/lib/store/broker";
 import { Badge, StatusDot, Skeleton, cn } from "@/components/ui";
 import { Icon } from "@/components/ui/Icon";
 import { AGENT_STATE_LABEL } from "@/components/common/states";
@@ -45,7 +45,7 @@ function CoreEmblem({ state }: { state: AgentState }) {
 export function AICore() {
   const data = useAgents();
   const status = useBroker((s) => s.status);
-  const kite = status?.kite;
+  const kite = status?.india;
   const live =
     !status
       ? { label: "Checking", tone: "neutral" as const }
@@ -89,7 +89,7 @@ export function AICore() {
         <ol className="grid grid-cols-1 gap-2 sm:grid-cols-3">
           <EngineMode n={1} name="Research" detail="Backtests & quant tools on real candles" href="/research" badge={<Badge tone="aqua">Available</Badge>} />
           <EngineMode n={2} name="Paper Trading" detail="Simulated fills at live Binance prices" href="/paper" badge={<Badge tone="aqua">Available</Badge>} />
-          <EngineMode n={3} name="Live Execution" detail="Your broker account (Kite Connect)" href="/settings" badge={<Badge tone={live.tone}>{live.label}</Badge>} />
+          <EngineMode n={3} name="Live Execution" detail={`Your broker account (${kite?.provider ? PROVIDER_LABEL[kite.provider] : "Angel One or Kite"})`} href="/settings" badge={<Badge tone={live.tone}>{live.label}</Badge>} />
         </ol>
       </div>
     </section>

@@ -6,10 +6,11 @@ import { AsOf } from "@/components/common/AsOf";
 import type { BrokerQuote } from "@/lib/brokers/types";
 import { formatCompact } from "@/lib/format";
 import { useKiteInstruments, useKiteQuotes } from "@/lib/hooks/useKite";
-import { useBroker } from "@/lib/store/broker";
+import { PROVIDER_LOGIN_HREF, useBroker } from "@/lib/store/broker";
 
 function QuoteTable({ instruments, caption, venue }: { instruments: string[]; caption: string; venue: "nse" | "bse" | "mcx" }) {
-  const connected = useBroker((s) => Boolean(s.status?.kite.connected));
+  const connected = useBroker((s) => Boolean(s.status?.india.connected));
+  const provider = useBroker((s) => s.status?.india.provider ?? "kite");
   const { state, tickAt } = useKiteQuotes(instruments, connected);
   const rows = useMemo(() => (state.kind === "ok" ? instruments.map((i) => state.quotes[i]).filter((q): q is BrokerQuote => Boolean(q)) : []), [state, instruments]);
   const cols: Column<BrokerQuote>[] = [
@@ -35,7 +36,7 @@ function QuoteTable({ instruments, caption, venue }: { instruments: string[]; ca
   if (state.kind === "loading" || state.kind === "idle") return <StateView state="loading" rows={6} />;
   if (state.kind === "error")
     return state.code === "login_required" ? (
-      <StateView state="disconnected" title="Kite session expired" description={state.message} action={<a href="/api/broker/kite/login"><Button variant="primary">Log in again</Button></a>} />
+      <StateView state="disconnected" title="Broker session expired" description={state.message} action={<a href={PROVIDER_LOGIN_HREF[provider]}><Button variant="primary">Sign in again</Button></a>} />
     ) : state.code === "http_403" || /permission|insufficient/i.test(state.message) ? (
       <StateView state="permission-denied" description={state.message} />
     ) : (
@@ -56,7 +57,7 @@ export function KiteEquityBoard({ instruments, caption, venue }: { instruments: 
 }
 
 export function KiteMcxBoard({ underlyings }: { underlyings: string[] }) {
-  const connected = useBroker((s) => Boolean(s.status?.kite.connected));
+  const connected = useBroker((s) => Boolean(s.status?.india.connected));
   const inst = useKiteInstruments("MCX", { underlyings }, connected);
   if (inst.kind === "loading" || inst.kind === "idle") return <StateView state="loading" title="Resolving front-month MCX futures" />;
   if (inst.kind === "error") return <StateView state="error" description={inst.message} />;

@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { BrokerQuote, Instrument } from "@/lib/brokers/types";
 import { isHeartbeat, parseKiteBinary, subscribeFrame, type KiteTick } from "@/lib/brokers/kite-ticker";
+import { useBroker } from "@/lib/store/broker";
 import { useHealth } from "@/lib/store/health";
 
 export type KiteFetchState =
@@ -22,10 +23,11 @@ async function getJson<T>(url: string): Promise<T> {
 }
 
 /**
- * Live quotes from Kite: REST snapshot (every `pollMs`) merged with ticker
+ * Live India quotes from the active broker (Kite or Angel One): REST snapshot (every `pollMs`), merged with Kite ticker
  * WebSocket updates when available. Only runs when `enabled` (broker connected).
  */
 export function useKiteQuotes(instruments: string[], enabled: boolean, pollMs = 5000) {
+  const provider = useBroker((s) => s.status?.india.provider ?? "kite");
   const [state, setState] = useState<KiteFetchState>({ kind: "idle" });
   const [tickAt, setTickAt] = useState<number | null>(null);
   const key = instruments.join("|");
@@ -41,7 +43,7 @@ export function useKiteQuotes(instruments: string[], enabled: boolean, pollMs = 
     const load = async () => {
       try {
         const q = instruments.map((i) => `i=${encodeURIComponent(i)}`).join("&");
-        const body = await getJson<{ quotes: Record<string, BrokerQuote>; fetchedAt: number; rttMs: number }>(`/api/broker/kite/quote?${q}`);
+        const body = await getJson<{ quotes: Record<string, BrokerQuote>; fetchedAt: number; rttMs: number }>(`/api/broker/${provider}/quote?${q}`);
         if (!alive) return;
         tokensRef.current = new Map(Object.values(body.quotes).map((x) => [x.token, x.instrument]));
         setState((prev) => ({
@@ -50,12 +52,12 @@ export function useKiteQuotes(instruments: string[], enabled: boolean, pollMs = 
           fetchedAt: body.fetchedAt,
         }));
         const h = useHealth.getState();
-        h.upsert("kite", { status: "connected", latencyMs: body.rttMs, latencyLabel: "quote round-trip", lastMessageAt: Date.now(), lastError: null });
+        h.upsert(provider, { status: "connected", latencyMs: body.rttMs, latencyLabel: "quote round-trip", lastMessageAt: Date.now(), lastError: null });
       } catch (e) {
         if (!alive) return;
         const err = e as Error & { code?: string };
         setState({ kind: "error", code: err.code ?? "error", message: err.message });
-        useHealth.getState().upsert("kite", { status: err.code === "login_required" ? "degraded" : "error", lastError: err.message });
+        useHealth.getState().upsert(provider, { status: err.code === "login_required" ? "degraded" : "error", lastError: err.message });
       }
     };
     load();
@@ -65,11 +67,11 @@ export function useKiteQuotes(instruments: string[], enabled: boolean, pollMs = 
       clearInterval(id);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key, enabled, pollMs]);
+  }, [key, enabled, pollMs, provider]);
 
-  // Ticker WebSocket overlay
+  // Ticker WebSocket overlay (Kite only; Angel One quotes refresh by REST polling)
   useEffect(() => {
-    if (!enabled || state.kind !== "ok") return;
+    if (provider !== "kite" || !enabled || state.kind !== "ok") return;
     const tokens = Array.from(tokensRef.current.keys());
     if (tokens.length === 0) return;
     let ws: WebSocket | null = null;
@@ -98,7 +100,7 @@ export function useKiteQuotes(instruments: string[], enabled: boolean, pollMs = 
       closed = true;
       ws?.close();
     };
-  }, [enabled, state.kind, key]);
+  }, [enabled, state.kind, key, provider]);
 
   return { state, tickAt };
 }
@@ -130,8 +132,9 @@ function mergeTicks(quotes: Record<string, BrokerQuote>, ticks: KiteTick[], map:
   return next;
 }
 
-/** Resolve MCX nearest-month futures (or equities) to tradable Kite instruments. */
+/** Resolve MCX nearest-month futures (or equities) to tradable instruments on the active broker. */
 export function useKiteInstruments(exchange: "NSE" | "BSE" | "MCX", params: { underlyings?: string[]; symbols?: string[] }, enabled: boolean) {
+  const provider = useBroker((s) => s.status?.india.provider ?? "kite");
   const [state, setState] = useState<{ kind: "idle" } | { kind: "loading" } | { kind: "ok"; instruments: Instrument[] } | { kind: "error"; message: string }>({ kind: "idle" });
   const key = `${exchange}:${params.underlyings?.join(",") ?? ""}:${params.symbols?.join(",") ?? ""}`;
   useEffect(() => {
@@ -141,13 +144,13 @@ export function useKiteInstruments(exchange: "NSE" | "BSE" | "MCX", params: { un
     const q = new URLSearchParams({ exchange });
     if (params.underlyings) q.set("underlyings", params.underlyings.join(","));
     if (params.symbols) q.set("symbols", params.symbols.join(","));
-    getJson<{ instruments: Instrument[] }>(`/api/broker/kite/instruments?${q}`)
+    getJson<{ instruments: Instrument[] }>(`/api/broker/${provider}/instruments?${q}`)
       .then((b) => alive && setState({ kind: "ok", instruments: b.instruments }))
       .catch((e: Error) => alive && setState({ kind: "error", message: e.message }));
     return () => {
       alive = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key, enabled]);
+  }, [key, enabled, provider]);
   return state;
 }

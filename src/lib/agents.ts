@@ -38,7 +38,7 @@ export interface AgentInputs {
   strategies: number;
   backtest: Job;
   research: Job;
-  broker: { configured: boolean; connected: boolean; liveOrdersEnabled: boolean } | null;
+  broker: { configured: boolean; connected: boolean; liveOrdersEnabled: boolean; provider?: string | null } | null;
   paper: {
     openOrders: number;
     positions: number;
@@ -102,11 +102,12 @@ export function deriveSystem(i: AgentInputs): AgentStatus {
 export function deriveExecution(i: AgentInputs): AgentStatus {
   if (!i.broker) return agent("execution", "processing", "Checking broker configuration");
   if (!i.broker.configured) return agent("execution", "not_configured", "No broker keys on server · paper trading only");
-  if (!i.broker.connected) return agent("execution", "degraded", "Kite keys set · daily login required");
+  const name = i.broker.provider === "angel" ? "Angel One" : "Kite";
+  if (!i.broker.connected) return agent("execution", "degraded", `${name} keys set · daily login required`);
   return agent(
     "execution",
     "connected",
-    i.broker.liveOrdersEnabled ? "Kite session active · live orders ENABLED" : "Kite session active · live orders disabled",
+    i.broker.liveOrdersEnabled ? `${name} session active · live orders ENABLED` : `${name} session active · live orders disabled`,
   );
 }
 

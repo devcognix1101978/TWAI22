@@ -5,7 +5,7 @@ import { AsOf } from "@/components/common/AsOf";
 import { useMounted } from "@/lib/hooks/useNow";
 import { useMarket, changePct } from "@/lib/store/market";
 import { useSettings } from "@/lib/store/settings";
-import { useBroker } from "@/lib/store/broker";
+import { PROVIDER_LABEL, PROVIDER_LOGIN_HREF, useBroker } from "@/lib/store/broker";
 import { formatCompact } from "@/lib/format";
 
 export function WatchlistPanel() {
@@ -55,7 +55,8 @@ export function IndiaWatchPanel() {
   if (!status) return (
     <Panel title="India · NSE / BSE" eyebrow="Equities" ><Skeleton className="h-20 w-full" /></Panel>
   );
-  const k = status.kite;
+  const k = status.india;
+  const label = k.provider ? PROVIDER_LABEL[k.provider] : "broker";
   return (
     <Panel title="India · NSE / BSE / MCX" eyebrow="Via your broker" padded={false}>
       {!k.configured ? (
@@ -63,19 +64,19 @@ export function IndiaWatchPanel() {
           state="not-configured"
           compact
           title="Broker not configured"
-          description="Indian market data comes only from your own Kite Connect app. No quotes are shown until it is connected."
+          description="Indian market data comes only from your own broker API (Angel One or Kite). No quotes are shown until it is connected."
           action={<Link href="/settings#broker"><Button size="sm" variant="primary" icon="plug">Connect broker</Button></Link>}
         />
       ) : !k.connected ? (
         <StateView
           state="disconnected"
           compact
-          title="Kite login required"
-          description="Kite access tokens expire daily at 06:00 IST."
-          action={<a href="/api/broker/kite/login"><Button size="sm" variant="primary" icon="plug">Log in to Kite</Button></a>}
+          title={`${label} sign-in required`}
+          description={k.provider === "angel" ? "Angel One sessions end at midnight IST." : "Kite access tokens expire daily at 06:00 IST."}
+          action={<a href={k.provider ? PROVIDER_LOGIN_HREF[k.provider] : "/settings#broker"}><Button size="sm" variant="primary" icon="plug">{`Sign in to ${label}`}</Button></a>}
         />
       ) : (
-        <StateView state="empty" compact title={`Connected as ${k.userName ?? "Kite user"}`} description="Open Markets → India for live NSE / BSE quotes." action={<Link href="/markets?tab=india"><Button size="sm">Open India markets</Button></Link>} />
+        <StateView state="empty" compact title={`${label} · ${k.userName ?? "connected"}`} description="Open Markets for live NSE, BSE and MCX quotes." action={<Link href="/markets?tab=india"><Button size="sm">Open India markets</Button></Link>} />
       )}
     </Panel>
   );

@@ -3,6 +3,7 @@ import { useSearchParams } from "next/navigation";
 import { useTheme } from "next-themes";
 import { useEffect, useState } from "react";
 import { Badge, Button, Modal, Panel, Select, StatusDot, useToast } from "@/components/ui";
+import { AngelLogin } from "@/components/common/AngelLogin";
 import { cn } from "@/components/ui/cn";
 import { DEFAULT_TZ, TIMEZONES, type TimezoneId } from "@/lib/format";
 import { useMounted } from "@/lib/hooks/useNow";
@@ -10,12 +11,13 @@ import { useBroker } from "@/lib/store/broker";
 import { useSettings } from "@/lib/store/settings";
 
 const ENV = [
+  { name: "ANGEL_API_KEY", desc: "Angel One SmartAPI app key (NSE, BSE, MCX). Free; market data included.", key: "angel" },
   { name: "KITE_API_KEY", desc: "Kite Connect app key (NSE, BSE, MCX).", key: "kite" },
   { name: "KITE_API_SECRET", desc: "Kite Connect app secret. Server only.", key: "kite" },
   { name: "KITE_ENABLE_LIVE_ORDERS", desc: "Must be exactly \"true\" to allow live order placement.", key: "live" },
   { name: "GEMINI_API_KEY", desc: "Optional. Plain-language backtest explanations.", key: "gemini" },
   { name: "GEMINI_MODEL", desc: "Optional. Defaults to gemini-2.5-flash.", key: null },
-  { name: "SESSION_SECRET", desc: "Optional. Encrypts the broker session cookie (falls back to the Kite secret).", key: null },
+  { name: "SESSION_SECRET", desc: "Encrypts the broker session cookie. Required for Angel One (Kite falls back to its secret).", key: null },
 ] as const;
 
 export function SettingsView() {
@@ -47,12 +49,14 @@ export function SettingsView() {
   const configured = (key: string | null) => {
     if (!status || key === null) return null;
     if (key === "kite") return status.kite.configured;
+    if (key === "angel") return status.angel.configured;
     if (key === "live") return status.kite.liveOrdersEnabled;
     if (key === "gemini") return status.gemini.configured;
     return null;
   };
 
   const kite = status?.kite;
+  const ang = status?.angel;
   return (
     <div className="mx-auto flex max-w-[1200px] flex-col gap-4">
       <div>
@@ -86,6 +90,36 @@ export function SettingsView() {
 
       <Panel title="Broker connections" eyebrow="Live execution" id="broker">
         <div className="flex flex-col gap-4">
+          <div className="flex flex-col gap-3 rounded-md border border-line bg-surface-2 p-4">
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+              <div>
+                <p className="flex items-center gap-2 text-[15px] font-semibold">Angel One SmartAPI <Badge tone="neutral">NSE · BSE · MCX</Badge></p>
+                <div className="mt-1">
+                  {!status ? (
+                    <StatusDot state="processing" label="Checking" />
+                  ) : !ang?.configured ? (
+                    <StatusDot state="not_configured" />
+                  ) : ang.connected ? (
+                    <StatusDot state="connected" label={`Connected as ${ang.userName ?? "user"}`} />
+                  ) : (
+                    <StatusDot state="degraded" label="Sign-in required" />
+                  )}
+                </div>
+                {ang?.configured ? <p className="mt-1 text-[12px] text-fg-muted">Market data, candles and holdings. Live orders: not enabled for Angel One in this build.</p> : null}
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {ang?.connected ? (
+                  <Button variant="outline" onClick={async () => { await fetch("/api/broker/angel/logout", { method: "POST" }); await refresh(); push({ tone: "info", title: "Angel One session ended" }); }}>Log out</Button>
+                ) : null}
+              </div>
+            </div>
+            {ang?.configured && !ang.connected ? <AngelLogin id="angel-login" /> : null}
+            <ol className="list-decimal space-y-1.5 pl-5 text-[13px] text-fg-secondary">
+              <li>Create a free SmartAPI app at <a className="text-brand-aqua-text underline" href="https://smartapi.angelbroking.com/" target="_blank" rel="noreferrer">smartapi.angelbroking.com</a> and enable TOTP for your Angel One account.</li>
+              <li>Add <code className="num">ANGEL_API_KEY</code> and <code className="num">SESSION_SECRET</code> to the server environment and redeploy.</li>
+              <li>Sign in here once per day with your client ID, MPIN and TOTP — sessions end at midnight IST. Your MPIN and TOTP are never stored.</li>
+            </ol>
+          </div>
           <div className="flex flex-col gap-3 rounded-md border border-line bg-surface-2 p-4 sm:flex-row sm:items-center sm:justify-between">
             <div>
               <p className="flex items-center gap-2 text-[15px] font-semibold">Zerodha Kite Connect <Badge tone="neutral">NSE · BSE · MCX</Badge></p>

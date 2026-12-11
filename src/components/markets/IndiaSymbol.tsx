@@ -8,12 +8,13 @@ import { BrokerGate } from "@/components/common/BrokerGate";
 import type { Candle } from "@/lib/market/types";
 import { formatCompact, formatINR } from "@/lib/format";
 import { useKiteInstruments, useKiteQuotes } from "@/lib/hooks/useKite";
-import { useBroker } from "@/lib/store/broker";
+import { PROVIDER_LABEL, useBroker } from "@/lib/store/broker";
 
 function Inner({ venue, symbol }: { venue: "nse" | "bse" | "mcx"; symbol: string }) {
   const exchange = venue.toUpperCase() as "NSE" | "BSE" | "MCX";
   const inst = `${exchange}:${symbol}`;
-  const connected = useBroker((s) => Boolean(s.status?.kite.connected));
+  const connected = useBroker((s) => Boolean(s.status?.india.connected));
+  const provider = useBroker((s) => s.status?.india.provider ?? "kite");
   const instruments = useMemo(() => [inst], [inst]);
   const { state, tickAt } = useKiteQuotes(instruments, connected, 3000);
   const meta = useKiteInstruments(exchange, { symbols: [symbol] }, connected);
@@ -23,7 +24,11 @@ function Inner({ venue, symbol }: { venue: "nse" | "bse" | "mcx"; symbol: string
   useEffect(() => {
     if (!token) return;
     let alive = true;
-    fetch(`/api/broker/kite/historical?token=${token}&interval=day&days=365`, { cache: "no-store" })
+    const url =
+      provider === "angel"
+        ? `/api/broker/angel/historical?exchange=${exchange}&token=${token}&interval=day&days=365`
+        : `/api/broker/kite/historical?token=${token}&interval=day&days=365`;
+    fetch(url, { cache: "no-store" })
       .then(async (r) => {
         const b = await r.json();
         if (!alive) return;
@@ -34,13 +39,13 @@ function Inner({ venue, symbol }: { venue: "nse" | "bse" | "mcx"; symbol: string
     return () => {
       alive = false;
     };
-  }, [token]);
+  }, [token, provider, exchange]);
   const q = state.kind === "ok" ? state.quotes[inst] : undefined;
   return (
     <div className="flex flex-col gap-4">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div className="flex items-center gap-2">
-          <Badge tone="lime">Kite Connect</Badge>
+          <Badge tone="lime">{PROVIDER_LABEL[provider]}</Badge>
           {tick ? <Badge tone="neutral">Tick {tick}</Badge> : null}
         </div>
         <div className="flex flex-col items-end">
@@ -76,14 +81,14 @@ function Inner({ venue, symbol }: { venue: "nse" | "bse" | "mcx"; symbol: string
             ) : hist.kind === "error" ? (
               <StateView
                 state={/permission|subscription|insufficient/i.test(hist.message) ? "permission-denied" : "error"}
-                description={`${hist.message} (Kite historical data requires the historical-data add-on on your Kite app.)`}
+                description={provider === "kite" ? `${hist.message} (Kite historical data needs the paid Kite Connect plan.)` : hist.message}
               />
             ) : (
               <PriceChart candles={hist.candles} intraday={false} ariaLabel={`${inst} daily candlestick chart`} />
             )}
           </div>
         </Panel>
-        <Panel title="Market depth" eyebrow="Top 5 · Kite" padded={false}>
+        <Panel title="Market depth" eyebrow={`Top 5 · ${PROVIDER_LABEL[provider]}`} padded={false}>
           {q?.depth ? (
             <table className="w-full">
               <caption className="sr-only">Bid and ask depth</caption>

@@ -1,16 +1,17 @@
 import "server-only";
 /**
  * Broker session cookie: AES-256-GCM encrypted, httpOnly, SameSite=Lax.
- * Key = SHA-256(SESSION_SECRET || KITE_API_SECRET). The access token never
+ * Key = SHA-256(SESSION_SECRET || KITE_API_SECRET || ANGEL_API_SECRET). The access token never
  * reaches localStorage.
  */
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
 import type { BrokerSession } from "./types";
 
 export const KITE_COOKIE = "twai_kite";
+export const ANGEL_COOKIE = "twai_angel";
 
 function key(): Buffer | null {
-  const secret = process.env.SESSION_SECRET?.trim() || process.env.KITE_API_SECRET?.trim();
+  const secret = process.env.SESSION_SECRET?.trim() || process.env.KITE_API_SECRET?.trim() || process.env.ANGEL_API_SECRET?.trim();
   if (!secret) return null;
   return createHash("sha256").update(`twai-session:${secret}`).digest();
 }
