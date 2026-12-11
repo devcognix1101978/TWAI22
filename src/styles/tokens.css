@@ -1,0 +1,159 @@
+/*
+ * Aurora AI — TradingWave design tokens.
+ * Every colour is an "R G B" triplet so Tailwind can apply alpha: rgb(var(--x) / 0.5).
+ * Text/surface pairs are checked for WCAG 2.2 AA by tests/unit/contrast.test.ts.
+ */
+:root {
+  /* Brand (theme-invariant hues) */
+  --brand-violet: 139 92 246;   /* Quantum Violet #8B5CF6 */
+  --brand-aqua: 0 229 195;      /* Aurora Aqua    #00E5C3 */
+  --brand-lime: 180 255 92;     /* Neon Lime      #B4FF5C */
+
+  /* Radii */
+  --radius-xs: 4px;
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+  --radius-xl: 20px;
+  --radius-pill: 999px;
+
+  /* Spacing scale (4px base) */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-10: 40px;
+  --space-12: 48px;
+
+  /* Motion */
+  --motion-fast: 120ms;
+  --motion-base: 200ms;
+  --motion-slow: 360ms;
+  --motion-flash: 900ms;
+  --ease-standard: cubic-bezier(0.2, 0, 0, 1);
+  --ease-emphasized: cubic-bezier(0.3, 0, 0, 1.2);
+
+  /* Layout */
+  --sidebar-w: 232px;
+  --topbar-h: 56px;
+  --bottomnav-h: 64px;
+}
+
+/* ---------- Dark (default) ---------- */
+:root,
+[data-theme="dark"] {
+  color-scheme: dark;
+
+  --bg: 6 7 14;
+  --surface-1: 12 14 25;
+  --surface-2: 18 21 37;
+  --surface-3: 26 30 51;
+  --surface-inverse: 236 238 248;
+
+  --text-primary: 236 238 248;
+  --text-secondary: 172 178 204;
+  --text-muted: 138 145 176;
+  --text-inverse: 10 12 22;
+  --text-on-brand: 255 255 255;
+
+  --border: 36 41 66;
+  --border-strong: 56 63 96;
+
+  /* Brand as text/fill tuned for this theme */
+  --brand-primary: 124 58 237;        /* button fill (white text 5.7:1) */
+  --brand-primary-hover: 109 40 217;
+  --brand-violet-text: 179 154 255;
+  --brand-aqua-text: 0 229 195;
+  --brand-lime-text: 180 255 92;
+
+  /* Semantic */
+  --bullish: 52 214 140;
+  --bearish: 255 107 129;
+  --warning: 255 184 77;
+  --neutral: 148 160 184;
+  --info: 110 168 255;
+  --bullish-bg: 52 214 140;
+  --bearish-bg: 255 107 129;
+
+  /* Agent identities */
+  --agent-core: 179 154 255;
+  --agent-market: 0 229 195;
+  --agent-strategy: 216 160 255;
+  --agent-backtest: 110 168 255;
+  --agent-execution: 180 255 92;
+  --agent-risk: 255 128 191;
+  --agent-research: 72 200 255;
+  --agent-portfolio: 250 210 80;
+  --agent-system: 160 176 255;
+
+  --focus-ring: 0 229 195;
+
+  --shadow-sm: 0 1px 2px rgb(0 0 0 / 0.4);
+  --shadow-md: 0 8px 24px rgb(0 0 0 / 0.45);
+  --shadow-lg: 0 18px 48px rgb(0 0 0 / 0.55);
+  --glow-violet: 0 0 0 1px rgb(139 92 246 / 0.35), 0 0 24px rgb(139 92 246 / 0.22);
+  --glow-aqua: 0 0 0 1px rgb(0 229 195 / 0.3), 0 0 22px rgb(0 229 195 / 0.18);
+
+  --grid-line: 255 255 255;
+  --grid-alpha: 0.04;
+  --aurora-a: 0.16;
+}
+
+/* ---------- Light ---------- */
+[data-theme="light"] {
+  color-scheme: light;
+
+  --bg: 244 245 250;
+  --surface-1: 255 255 255;
+  --surface-2: 247 248 252;
+  --surface-3: 233 235 244;
+  --surface-inverse: 14 16 30;
+
+  --text-primary: 12 14 28;
+  --text-secondary: 60 66 96;
+  --text-muted: 84 91 122;
+  --text-inverse: 244 245 250;
+  --text-on-brand: 255 255 255;
+
+  --border: 220 223 236;
+  --border-strong: 186 191 212;
+
+  --brand-primary: 109 40 217;
+  --brand-primary-hover: 91 33 182;
+  --brand-violet-text: 99 36 200;
+  --brand-aqua-text: 0 112 99;
+  --brand-lime-text: 58 104 0;
+
+  --bullish: 4 120 72;
+  --bearish: 196 22 54;
+  --warning: 146 86 0;
+  --neutral: 71 85 105;
+  --info: 29 78 216;
+  --bullish-bg: 4 150 90;
+  --bearish-bg: 220 38 70;
+
+  --agent-core: 99 36 200;
+  --agent-market: 0 112 99;
+  --agent-strategy: 126 34 206;
+  --agent-backtest: 29 78 216;
+  --agent-execution: 58 104 0;
+  --agent-risk: 190 24 93;
+  --agent-research: 3 105 161;
+  --agent-portfolio: 133 77 14;
+  --agent-system: 67 56 202;
+
+  --focus-ring: 109 40 217;
+
+  --shadow-sm: 0 1px 2px rgb(15 18 40 / 0.06);
+  --shadow-md: 0 8px 24px rgb(15 18 40 / 0.08);
+  --shadow-lg: 0 18px 48px rgb(15 18 40 / 0.12);
+  --glow-violet: 0 0 0 1px rgb(109 40 217 / 0.25), 0 6px 20px rgb(109 40 217 / 0.10);
+  --glow-aqua: 0 0 0 1px rgb(0 112 99 / 0.25), 0 6px 18px rgb(0 112 99 / 0.08);
+
+  --grid-line: 12 14 28;
+  --grid-alpha: 0.045;
+  --aurora-a: 0.08;
+}
