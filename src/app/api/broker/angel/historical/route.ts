@@ -5,7 +5,7 @@ import type { Exchange } from "@/lib/brokers/types";
 
 export const dynamic = "force-dynamic";
 
-const INTERVALS = new Set(["minute", "5minute", "15minute", "60minute", "day"]);
+const INTERVALS = new Set(["minute", "3minute", "5minute", "10minute", "15minute", "30minute", "60minute", "day"]);
 
 /** GET /api/broker/angel/historical?exchange=NSE&token=2885&interval=day&days=365 */
 export async function GET(req: NextRequest) {

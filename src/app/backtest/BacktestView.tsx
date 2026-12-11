@@ -6,8 +6,9 @@ import { LineChart, PriceChart, type ChartMarker } from "@/components/charts/Pri
 import { Badge, Button, Input, Panel, Select, StateView, Table, type Column } from "@/components/ui";
 import { runBacktest, type BacktestResult, type Trade } from "@/lib/backtest/engine";
 import { fetchKlineHistory } from "@/lib/data/binance";
+import { fetchIndiaHistory, type IndiaExchange } from "@/lib/data/india-history";
 import { formatDateTime, formatDuration, formatPercent, formatPrice } from "@/lib/format";
-import type { Candle } from "@/lib/market/types";
+import { isIntraday, intervalLabel, type Candle } from "@/lib/market/types";
 import { useMounted } from "@/lib/hooks/useNow";
 import { useActivity } from "@/lib/store/activity";
 import { useBroker } from "@/lib/store/broker";
@@ -15,7 +16,8 @@ import { useMarket } from "@/lib/store/market";
 import { useSettings } from "@/lib/store/settings";
 import { useStrategies } from "@/lib/store/strategies";
 import { warmupBars } from "@/lib/strategy/evaluate";
-import { conditionLabel, type Strategy } from "@/lib/strategy/types";
+import { conditionLabel, isIndiaVenue, type Strategy } from "@/lib/strategy/types";
+import { PROVIDER_LABEL } from "@/lib/store/broker";
 import { cn } from "@/components/ui/cn";
 
 const BAR_OPTIONS = [500, 1000, 2000, 3000, 5000];
@@ -26,6 +28,8 @@ interface Run {
   result: BacktestResult;
   ms: number;
   fetchedAt: number;
+  /** Where the candles came from, e.g. "Binance klines" or "Angel One SmartAPI · NSE:RELIANCE-EQ". */
+  source: string;
 }
 
 function Metric({ label, value, tone, hint }: { label: string; value: string; tone?: "bull" | "bear"; hint?: string }) {
@@ -46,6 +50,7 @@ export function BacktestView() {
   const job = useActivity((s) => s.backtest);
   const setJob = useActivity((s) => s.set);
   const gemini = useBroker((s) => s.status?.gemini);
+  const india = useBroker((s) => s.status?.india);
   const meta = useMarket((s) => s.meta);
   const [id, setId] = useState<string>("");
   const [bars, setBars] = useState(2000);
@@ -71,12 +76,25 @@ export function BacktestView() {
     const total = bars + warmupBars([...strategy.entry, ...strategy.exit]);
     setJob("backtest", { state: "running", startedAt: Date.now(), message: `Fetching ${total} ${strategy.interval} candles for ${strategy.symbol}` });
     try {
-      const candles = await fetchKlineHistory(strategy.symbol, strategy.interval, total);
-      if (candles.length < 50) throw new Error(`Only ${candles.length} candles available for ${strategy.symbol}.`);
+      const venue = strategy.venue ?? "crypto";
+      let candles: Candle[];
+      let source: string;
+      if (isIndiaVenue(venue)) {
+        if (!india?.provider || !india.configured) throw new Error("No India broker is configured. Connect Angel One or Kite in Settings.");
+        if (!india.connected) throw new Error(`Sign in to ${PROVIDER_LABEL[india.provider]} in Settings to fetch Indian market history.`);
+        const exchange = venue.toUpperCase() as IndiaExchange;
+        const got = await fetchIndiaHistory(india.provider, exchange, strategy.symbol, strategy.interval, total);
+        candles = got.candles;
+        source = `${PROVIDER_LABEL[india.provider]} · ${exchange}:${got.instrument.tradingsymbol} · ${got.days}d window${got.capped ? " (broker max)" : ""}`;
+      } else {
+        candles = await fetchKlineHistory(strategy.symbol, strategy.interval, total);
+        source = "Binance klines";
+      }
+      if (candles.length < 50) throw new Error(`Only ${candles.length} candles available for ${strategy.symbol} ${strategy.interval}. Try a longer interval.`);
       setJob("backtest", { message: `Simulating ${candles.length} bars` });
-      const result = runBacktest(candles, strategy, { initialCapital: capital });
+      const result = runBacktest(candles, strategy, { initialCapital: capital, venue });
       const ms = performance.now() - t0;
-      setRun({ strategy, candles, result, ms, fetchedAt: Date.now() });
+      setRun({ strategy, candles, result, ms, fetchedAt: Date.now(), source });
       setJob("backtest", { state: "done", finishedAt: Date.now(), message: `${strategy.symbol} ${strategy.interval} · ${result.metrics.trades} trades` });
     } catch (e) {
       setError((e as Error).message);
@@ -95,7 +113,7 @@ export function BacktestView() {
     [run],
   );
 
-  const d = run ? meta[run.strategy.symbol]?.priceDecimals ?? 2 : 2;
+  const d = run && !isIndiaVenue(run.strategy.venue) ? meta[run.strategy.symbol]?.priceDecimals ?? 2 : 2;
   const tradeCols: Column<Trade>[] = [
     { key: "in", header: "Entry", sortValue: (t) => t.entryTime, cell: (t) => <span className="num text-[12px]">{formatDateTime(t.entryTime * 1000, tz)}</span> },
     { key: "out", header: "Exit", hideBelow: "md", sortValue: (t) => t.exitTime, cell: (t) => <span className="num text-[12px]">{formatDateTime(t.exitTime * 1000, tz)}</span> },
@@ -130,7 +148,7 @@ export function BacktestView() {
       <div className="mx-auto max-w-[900px]">
         <h1 className="mb-4 text-2xl font-semibold">Backtest</h1>
         <Panel>
-          <StateView state="empty" title="No saved strategies" description="Backtests run a saved strategy on real historical Binance candles." action={<Link href="/strategies"><Button variant="primary" icon="plus">Create a strategy</Button></Link>} />
+          <StateView state="empty" title="No saved strategies" description="Backtests run a saved strategy on real historical candles from Binance or your India broker." action={<Link href="/strategies"><Button variant="primary" icon="plus">Create a strategy</Button></Link>} />
         </Panel>
       </div>
     );
@@ -140,13 +158,13 @@ export function BacktestView() {
     <div className="mx-auto flex max-w-[1700px] flex-col gap-4">
       <div>
         <h1 className="text-2xl font-semibold">Backtest</h1>
-        <p className="text-sm text-fg-secondary">Historical simulation on real Binance spot candles. Fills at next bar open, fees and slippage applied.</p>
+        <p className="text-sm text-fg-secondary">Historical simulation on real candles: Binance spot for crypto, your signed-in broker for NSE, BSE and MCX. Fills at next bar open, fees and slippage applied.</p>
       </div>
       <Panel padded>
         <form className="grid grid-cols-1 items-end gap-3 sm:grid-cols-2 lg:grid-cols-[minmax(0,2fr)_1fr_1fr_auto]" onSubmit={(e) => { e.preventDefault(); start(); }}>
-          <Select label="Strategy" value={id} onChange={(e) => setId(e.target.value)} options={strategies.map((s) => ({ value: s.id, label: `${s.name} · ${s.symbol} ${s.interval}` }))} />
+          <Select label="Strategy" value={id} onChange={(e) => setId(e.target.value)} options={strategies.map((s) => ({ value: s.id, label: `${s.name} · ${isIndiaVenue(s.venue) ? `${s.venue.toUpperCase()}:` : ""}${s.symbol} ${intervalLabel(s.interval)}` }))} />
           <Select label="History (bars)" value={String(bars)} onChange={(e) => setBars(Number(e.target.value))} options={BAR_OPTIONS.map((b) => ({ value: String(b), label: `${b} bars` }))} />
-          <Input label="Initial capital (USDT)" mono type="number" min={100} step={100} value={capital} onChange={(e) => setCapital(Math.max(100, Number(e.target.value) || 0))} />
+          <Input label={strategy && isIndiaVenue(strategy.venue) ? "Initial capital (₹)" : "Initial capital (USDT)"} mono type="number" min={100} step={100} value={capital} onChange={(e) => setCapital(Math.max(100, Number(e.target.value) || 0))} />
           <Button type="submit" variant="primary" icon="play" loading={job.state === "running"} disabled={!strategy}>Run backtest</Button>
         </form>
         {strategy ? <p className="mt-3 text-[12px] text-fg-muted">Entry: {strategy.entry.map(conditionLabel).join(" AND ")} · Exit: {strategy.exit.length ? strategy.exit.map(conditionLabel).join(" OR ") : "none"}{strategy.stopLossPct ? ` · SL ${strategy.stopLossPct}%` : ""}{strategy.takeProfitPct ? ` · TP ${strategy.takeProfitPct}%` : ""}</p> : null}
@@ -160,7 +178,7 @@ export function BacktestView() {
           <div className="flex flex-wrap items-center gap-2 text-[12px] text-fg-muted">
             <Badge tone="aqua">Real data</Badge>
             <span className="num">
-              {run.strategy.symbol} {run.strategy.interval} · {run.result.bars} bars · {formatDateTime(run.result.firstTime * 1000, tz)} → {formatDateTime(run.result.lastTime * 1000, tz)} · Binance klines fetched {formatDateTime(run.fetchedAt, tz, true)} · computed in {formatDuration(run.ms)}
+              {run.strategy.symbol} {intervalLabel(run.strategy.interval)} · {run.result.bars} bars · {formatDateTime(run.result.firstTime * 1000, tz)} → {formatDateTime(run.result.lastTime * 1000, tz)} · {run.source} fetched {formatDateTime(run.fetchedAt, tz, true)} · computed in {formatDuration(run.ms)}
             </span>
             {m.trades < 10 ? <Badge tone="warn">Small sample: {m.trades} trades</Badge> : null}
           </div>
@@ -181,7 +199,7 @@ export function BacktestView() {
               <LineChart points={run.result.equity.map((e) => ({ time: e.time, value: e.equity }))} baseline={m.startEquity} ariaLabel={`Equity curve from ${formatPrice(m.startEquity, 0)} to ${formatPrice(m.endEquity, 0)}`} height={300} color="violet" />
             </Panel>
             <Panel title="Price & trades" padded>
-              <PriceChart candles={run.candles} markers={markers} height={300} showVolume={false} decimals={d} ariaLabel={`${run.strategy.symbol} price with ${m.trades} trades marked`} intraday={run.strategy.interval !== "1d"} />
+              <PriceChart candles={run.candles} markers={markers} height={300} showVolume={false} decimals={d} ariaLabel={`${run.strategy.symbol} price with ${m.trades} trades marked`} intraday={isIntraday(run.strategy.interval)} />
             </Panel>
           </div>
           <Panel title="Explain these results" eyebrow="Optional · Gemini" padded>

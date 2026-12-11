@@ -1,5 +1,18 @@
 import type { Interval } from "@/lib/market/types";
 
+export type StrategyVenue = "crypto" | "nse" | "bse" | "mcx";
+
+export const STRATEGY_VENUES: { id: StrategyVenue; label: string }[] = [
+  { id: "nse", label: "NSE (India)" },
+  { id: "bse", label: "BSE (India)" },
+  { id: "mcx", label: "MCX (India)" },
+  { id: "crypto", label: "Crypto (Binance spot)" },
+];
+
+export function isIndiaVenue(v: StrategyVenue): v is "nse" | "bse" | "mcx" {
+  return v === "nse" || v === "bse" || v === "mcx";
+}
+
 export type PriceField = "close" | "open" | "high" | "low";
 
 export type Operand =
@@ -24,9 +37,12 @@ export interface Condition {
 export interface Strategy {
   id: string;
   name: string;
-  /** Binance spot symbol for now (e.g. BTCUSDT); India symbols need a broker connection. */
+  /**
+   * crypto: Binance spot pair (BTCUSDT). nse/bse: exchange trading symbol (RELIANCE, NIFTY 50).
+   * mcx: commodity underlying (GOLD); backtests use the current front-month future from the broker.
+   */
   symbol: string;
-  venue: "crypto";
+  venue: StrategyVenue;
   interval: Interval;
   /** Long-only in v1: enter when ALL entry conditions hold; exit when ANY exit condition holds. */
   entry: Condition[];

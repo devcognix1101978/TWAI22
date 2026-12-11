@@ -11,7 +11,7 @@
  */
 import { maxDrawdown, mean, stdev } from "@/lib/indicators";
 import type { Candle, Interval } from "@/lib/market/types";
-import { barsPerYear } from "@/lib/market/types";
+import { barsPerYear, type Venue } from "@/lib/market/types";
 import { SeriesCache, allHold, anyHolds } from "@/lib/strategy/evaluate";
 import type { Strategy } from "@/lib/strategy/types";
 
@@ -65,6 +65,8 @@ export interface BacktestResult {
 
 export interface BacktestOptions {
   initialCapital: number;
+  /** Market the candles come from; sets the annualisation for Sharpe/Sortino/volatility. Defaults to crypto (24/7). */
+  venue?: Venue;
 }
 
 type Rules = Pick<
@@ -178,7 +180,7 @@ export function runBacktest(candles: readonly Candle[], rules: Rules, opts: Back
     equity[equity.length - 1] = { time: last.time, equity: cash };
   }
 
-  const metrics = computeMetrics(candles, equity, trades, opts.initialCapital, rules.interval, barsInMarket, totalFees);
+  const metrics = computeMetrics(candles, equity, trades, opts.initialCapital, rules.interval, barsInMarket, totalFees, opts.venue ?? "crypto");
   return { trades, equity, metrics, bars: candles.length, firstTime: candles[0]!.time, lastTime: last.time };
 }
 
@@ -190,6 +192,7 @@ export function computeMetrics(
   interval: Interval,
   barsInMarket: number,
   totalFees: number,
+  venue: Venue = "crypto",
 ): BacktestMetrics {
   const eq = equity.map((e) => e.equity);
   const end = eq[eq.length - 1] ?? initial;
@@ -200,7 +203,7 @@ export function computeMetrics(
   const cagr = end > 0 ? (end / initial) ** (1 / years) - 1 : -1;
   const rets: number[] = [];
   for (let i = 1; i < eq.length; i++) rets.push(eq[i]! / eq[i - 1]! - 1);
-  const ppy = barsPerYear(interval, "crypto");
+  const ppy = barsPerYear(interval, venue);
   const sd = stdev(rets);
   const m = mean(rets);
   const sharpe = sd > 0 ? (m / sd) * Math.sqrt(ppy) : 0;

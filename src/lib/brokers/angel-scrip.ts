@@ -105,8 +105,11 @@ export function parseAngelTime(s: string | null | undefined): string | null {
 /** Kite-style interval → SmartAPI interval constant. */
 export const ANGEL_INTERVALS: Record<string, string> = {
   minute: "ONE_MINUTE",
+  "3minute": "THREE_MINUTE",
   "5minute": "FIVE_MINUTE",
+  "10minute": "TEN_MINUTE",
   "15minute": "FIFTEEN_MINUTE",
+  "30minute": "THIRTY_MINUTE",
   "60minute": "ONE_HOUR",
   day: "ONE_DAY",
 };
@@ -114,8 +117,11 @@ export const ANGEL_INTERVALS: Record<string, string> = {
 /** Max days SmartAPI returns in one getCandleData request, per interval. */
 export const ANGEL_MAX_DAYS: Record<string, number> = {
   ONE_MINUTE: 30,
+  THREE_MINUTE: 60,
   FIVE_MINUTE: 100,
+  TEN_MINUTE: 100,
   FIFTEEN_MINUTE: 200,
+  THIRTY_MINUTE: 200,
   ONE_HOUR: 400,
   ONE_DAY: 2000,
 };

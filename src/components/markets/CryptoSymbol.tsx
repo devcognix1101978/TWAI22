@@ -8,7 +8,7 @@ import { fetchKlines, parseDepth, type DepthSnapshot, type KlineMsg } from "@/li
 import { getBinanceFeed } from "@/lib/data/binance-feed";
 import { formatCompact, formatPrice } from "@/lib/format";
 import { ema } from "@/lib/indicators";
-import { INTERVALS, type Candle, type Interval } from "@/lib/market/types";
+import { CRYPTO_INTERVALS, INTERVALS, isIntraday, type Candle, type Interval } from "@/lib/market/types";
 import { useMounted } from "@/lib/hooks/useNow";
 import { changePct, useMarket } from "@/lib/store/market";
 import { useSettings } from "@/lib/store/settings";
@@ -118,7 +118,7 @@ export function CryptoSymbol({ symbol }: { symbol: string }) {
           padded={false}
           actions={
             <>
-              <Tabs idBase="ivl" size="sm" label="Interval" controlsPanels={false} items={INTERVALS.map((i) => ({ id: i.id, label: i.label }))} value={interval} onChange={(v) => setInterval_(v as Interval)} />
+              <Tabs idBase="ivl" size="sm" label="Interval" controlsPanels={false} items={INTERVALS.filter((i) => CRYPTO_INTERVALS.includes(i.id)).map((i) => ({ id: i.id, label: i.label }))} value={interval} onChange={(v) => setInterval_(v as Interval)} />
               <div className="w-[150px]">
                 <Switch checked={showEma} onChange={setShowEma} label="EMA 20/50" />
               </div>
@@ -131,7 +131,7 @@ export function CryptoSymbol({ symbol }: { symbol: string }) {
             ) : !candles ? (
               <StateView state="loading" rows={10} />
             ) : (
-              <PriceChart ref={chartRef} candles={candles} decimals={d} overlays={overlays} ariaLabel={`${symbol} ${interval} candlestick chart, ${candles.length} bars`} height={540} intraday={interval !== "1d"} />
+              <PriceChart ref={chartRef} candles={candles} decimals={d} overlays={overlays} ariaLabel={`${symbol} ${interval} candlestick chart, ${candles.length} bars`} height={540} intraday={isIntraday(interval)} />
             )}
           </div>
         </Panel>

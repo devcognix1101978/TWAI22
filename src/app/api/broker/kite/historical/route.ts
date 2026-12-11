@@ -4,7 +4,7 @@ import { brokerErrorResponse, jsonError, requireKite } from "@/lib/brokers/route
 
 export const dynamic = "force-dynamic";
 
-const INTERVALS = new Set(["minute", "5minute", "15minute", "60minute", "day"]);
+const INTERVALS = new Set(["minute", "3minute", "5minute", "10minute", "15minute", "30minute", "60minute", "day"]);
 
 /** GET /api/broker/kite/historical?token=408065&interval=day&days=365 (needs Kite historical-data add-on). */
 export async function GET(req: NextRequest) {

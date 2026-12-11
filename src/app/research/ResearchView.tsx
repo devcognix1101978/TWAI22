@@ -9,7 +9,7 @@ import { formatDateTime, formatPercent, formatPrice } from "@/lib/format";
 import {
   annualizedVolatility, atr, bollinger, correlation, excessKurtosis, histogram, logReturns, maxDrawdown, mean, rsi, skewness, sma,
 } from "@/lib/indicators";
-import { INTERVALS, barsPerYear, type Candle, type Interval } from "@/lib/market/types";
+import { CRYPTO_INTERVALS, INTERVALS, isIntraday, barsPerYear, type Candle, type Interval } from "@/lib/market/types";
 import { useActivity } from "@/lib/store/activity";
 import { useMarket } from "@/lib/store/market";
 import { useSettings } from "@/lib/store/settings";
@@ -132,7 +132,7 @@ export function ResearchView() {
         </div>
         <div className="flex flex-wrap items-end gap-2">
           <Select label="Symbol" value={symbol} onChange={(e) => setSymbol(e.target.value)} options={CRYPTO_UNIVERSE.map((s) => ({ value: s, label: s }))} wrapperClassName="w-[150px]" />
-          <Select label="Interval" value={interval} onChange={(e) => setInterval_(e.target.value as Interval)} options={INTERVALS.map((i) => ({ value: i.id, label: i.label }))} wrapperClassName="w-[110px]" />
+          <Select label="Interval" value={interval} onChange={(e) => setInterval_(e.target.value as Interval)} options={INTERVALS.filter((i) => CRYPTO_INTERVALS.includes(i.id)).map((i) => ({ value: i.id, label: i.label }))} wrapperClassName="w-[110px]" />
         </div>
       </div>
       {error ? (
@@ -166,7 +166,7 @@ export function ResearchView() {
           </dl>
           <div className="grid grid-cols-1 gap-4 2xl:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
             <Panel title="Price with Bollinger Bands (20, 2σ)" padded>
-              <PriceChart candles={candles} overlays={overlays} decimals={d} height={360} ariaLabel={`${symbol} ${interval} price with Bollinger Bands`} intraday={interval !== "1d"} />
+              <PriceChart candles={candles} overlays={overlays} decimals={d} height={360} ariaLabel={`${symbol} ${interval} price with Bollinger Bands`} intraday={isIntraday(interval)} />
             </Panel>
             <div className="flex flex-col gap-4">
               <Panel title="Return distribution" eyebrow="Log returns per bar" padded>

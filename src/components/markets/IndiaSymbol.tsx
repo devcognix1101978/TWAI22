@@ -2,10 +2,11 @@
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { PriceChart } from "@/components/charts/PriceChart";
-import { Badge, Panel, PriceCell, StateView, ChangeCell } from "@/components/ui";
+import { Badge, Panel, PriceCell, StateView, ChangeCell, Tabs } from "@/components/ui";
 import { AsOf } from "@/components/common/AsOf";
 import { BrokerGate } from "@/components/common/BrokerGate";
-import type { Candle } from "@/lib/market/types";
+import { INDIA_INTERVALS, INTERVALS, intervalLabel, isIntraday, type Candle, type Interval } from "@/lib/market/types";
+import { fetchIndiaCandles } from "@/lib/data/india-history";
 import { formatCompact, formatINR } from "@/lib/format";
 import { useKiteInstruments, useKiteQuotes } from "@/lib/hooks/useKite";
 import { PROVIDER_LABEL, useBroker } from "@/lib/store/broker";
@@ -20,26 +21,19 @@ function Inner({ venue, symbol }: { venue: "nse" | "bse" | "mcx"; symbol: string
   const meta = useKiteInstruments(exchange, { symbols: [symbol] }, connected);
   const token = meta.kind === "ok" ? meta.instruments[0]?.token : undefined;
   const tick = meta.kind === "ok" ? meta.instruments[0]?.tickSize : undefined;
+  const [interval, setInterval_] = useState<Interval>("1d");
   const [hist, setHist] = useState<{ kind: "loading" } | { kind: "ok"; candles: Candle[] } | { kind: "error"; message: string; code?: string }>({ kind: "loading" });
   useEffect(() => {
     if (!token) return;
     let alive = true;
-    const url =
-      provider === "angel"
-        ? `/api/broker/angel/historical?exchange=${exchange}&token=${token}&interval=day&days=365`
-        : `/api/broker/kite/historical?token=${token}&interval=day&days=365`;
-    fetch(url, { cache: "no-store" })
-      .then(async (r) => {
-        const b = await r.json();
-        if (!alive) return;
-        if (!r.ok) setHist({ kind: "error", message: b.error?.message ?? `HTTP ${r.status}`, code: b.error?.code });
-        else setHist({ kind: "ok", candles: b.candles });
-      })
-      .catch((e: Error) => alive && setHist({ kind: "error", message: e.message }));
+    setHist({ kind: "loading" });
+    fetchIndiaCandles(provider, exchange, token, interval, 500)
+      .then((r) => alive && setHist({ kind: "ok", candles: r.candles }))
+      .catch((e: Error & { code?: string }) => alive && setHist({ kind: "error", message: e.message, code: e.code }));
     return () => {
       alive = false;
     };
-  }, [token, provider, exchange]);
+  }, [token, provider, exchange, interval]);
   const q = state.kind === "ok" ? state.quotes[inst] : undefined;
   return (
     <div className="flex flex-col gap-4">
@@ -72,7 +66,10 @@ function Inner({ venue, symbol }: { venue: "nse" | "bse" | "mcx"; symbol: string
         </dl>
       ) : null}
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1fr)_320px]">
-        <Panel title="Daily candles · 1y" padded={false}>
+        <Panel title={`Candles · ${intervalLabel(interval)}`} padded={false}>
+          <div className="px-2 pt-2">
+            <Tabs idBase="india-ivl" size="sm" label="Timeframe" controlsPanels={false} items={INTERVALS.filter((i) => INDIA_INTERVALS.includes(i.id)).map((i) => ({ id: i.id, label: i.label }))} value={interval} onChange={(v) => setInterval_(v as Interval)} />
+          </div>
           <div className="p-2">
             {!token ? (
               <StateView state={meta.kind === "error" ? "error" : "loading"} description={meta.kind === "error" ? meta.message : undefined} />
@@ -84,7 +81,7 @@ function Inner({ venue, symbol }: { venue: "nse" | "bse" | "mcx"; symbol: string
                 description={provider === "kite" ? `${hist.message} (Kite historical data needs the paid Kite Connect plan.)` : hist.message}
               />
             ) : (
-              <PriceChart candles={hist.candles} intraday={false} ariaLabel={`${inst} daily candlestick chart`} />
+              <PriceChart candles={hist.candles} intraday={isIntraday(interval)} ariaLabel={`${inst} ${intervalLabel(interval)} candlestick chart, ${hist.candles.length} bars`} />
             )}
           </div>
         </Panel>

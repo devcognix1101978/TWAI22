@@ -6,6 +6,22 @@ export function strategyTemplates(now = Date.now()): Strategy[] {
   return [
     {
       id: uid("st_"),
+      name: "NIFTY 50 EMA 9/21 intraday",
+      symbol: "NIFTY 50",
+      venue: "nse",
+      interval: "15m",
+      entry: [{ id: uid("c_"), left: { kind: "ema", period: 9 }, op: "crossAbove", right: { kind: "ema", period: 21 } }],
+      exit: [{ id: uid("c_"), left: { kind: "ema", period: 9 }, op: "crossBelow", right: { kind: "ema", period: 21 } }],
+      stopLossPct: 1,
+      takeProfitPct: 2,
+      positionSizePct: 100,
+      feeBps: 3,
+      slippageBps: 2,
+      createdAt: now,
+      updatedAt: now,
+    },
+    {
+      id: uid("st_"),
       name: "EMA 20/50 trend follow",
       symbol: "BTCUSDT",
       venue: "crypto",
