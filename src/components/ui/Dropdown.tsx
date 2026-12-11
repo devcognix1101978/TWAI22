@@ -58,7 +58,6 @@ export function DropdownMenu({
         aria-haspopup="menu"
         aria-expanded={open}
         aria-controls={open ? menuId : undefined}
-        aria-label={label}
         onClick={() => {
           setActive(Math.max(0, items.findIndex((i) => i.selected)));
           setOpen((o) => !o);
@@ -76,6 +75,7 @@ export function DropdownMenu({
         )}
       >
         {trigger}
+        <span className="sr-only">, {label}</span>
         <Icon name="chevronDown" size={14} />
       </button>
       {open ? (

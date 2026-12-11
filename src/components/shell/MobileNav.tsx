@@ -76,7 +76,7 @@ export function MobileNav() {
               ref={moreBtn}
               type="button"
               aria-expanded={open}
-              aria-controls="mobile-drawer"
+              aria-controls={open ? "mobile-drawer" : undefined}
               onClick={() => setOpen(true)}
               className={cn(
                 "flex h-full w-full flex-col items-center justify-center gap-1 text-[11px] font-medium",

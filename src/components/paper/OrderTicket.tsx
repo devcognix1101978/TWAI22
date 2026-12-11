@@ -66,14 +66,14 @@ export function OrderTicket({ initialSymbol }: { initialSymbol?: string }) {
             onClick={() => setSide(s)}
             className={cn(
               "h-10 rounded-md border text-sm font-semibold uppercase tracking-wide transition-colors",
-              side === s ? (s === "buy" ? "border-bull bg-bull/15 text-bull" : "border-bear bg-bear/15 text-bear") : "border-line text-fg-secondary hover:bg-surface-2",
+              side === s ? (s === "buy" ? "border-bull bg-bull/10 text-bull" : "border-bear bg-bear/10 text-bear") : "border-line text-fg-secondary hover:bg-surface-2",
             )}
           >
             {s}
           </button>
         ))}
       </div>
-      <Tabs idBase="otype" label="Order type" size="sm" items={[{ id: "market", label: "Market" }, { id: "limit", label: "Limit" }, { id: "stop", label: "Stop" }]} value={type} onChange={(v) => setType(v as OrderType)} />
+      <Tabs idBase="otype" label="Order type" size="sm" controlsPanels={false} items={[{ id: "market", label: "Market" }, { id: "limit", label: "Limit" }, { id: "stop", label: "Stop" }]} value={type} onChange={(v) => setType(v as OrderType)} />
       <div className="grid grid-cols-2 gap-2">
         <Input label={`Quantity (${meta?.base ?? "units"})`} mono type="number" inputMode="decimal" step={meta?.stepSize ?? "any"} min={0} value={qty} onChange={(e) => setQty(e.target.value)} required />
         {type !== "market" ? (

@@ -118,7 +118,7 @@ export function CryptoSymbol({ symbol }: { symbol: string }) {
           padded={false}
           actions={
             <>
-              <Tabs idBase="ivl" size="sm" label="Interval" items={INTERVALS.map((i) => ({ id: i.id, label: i.label }))} value={interval} onChange={(v) => setInterval_(v as Interval)} />
+              <Tabs idBase="ivl" size="sm" label="Interval" controlsPanels={false} items={INTERVALS.map((i) => ({ id: i.id, label: i.label }))} value={interval} onChange={(v) => setInterval_(v as Interval)} />
               <div className="w-[150px]">
                 <Switch checked={showEma} onChange={setShowEma} label="EMA 20/50" />
               </div>

@@ -17,6 +17,7 @@ export function Tabs({
   idBase,
   className,
   size = "md",
+  controlsPanels = true,
 }: {
   items: TabItem[];
   value: string;
@@ -26,6 +27,8 @@ export function Tabs({
   idBase: string;
   className?: string;
   size?: "sm" | "md";
+  /** Set false when the tabs act as a segmented control with no tabpanel (no dangling aria-controls). */
+  controlsPanels?: boolean;
 }) {
   const base = idBase;
   const refs = useRef<(HTMLButtonElement | null)[]>([]);
@@ -58,7 +61,7 @@ export function Tabs({
             role="tab"
             id={`${base}-tab-${t.id}`}
             aria-selected={selected}
-            aria-controls={selected ? `${base}-panel-${t.id}` : undefined}
+            aria-controls={controlsPanels && selected ? `${base}-panel-${t.id}` : undefined}
             tabIndex={selected ? 0 : -1}
             onClick={() => onChange(t.id)}
             onKeyDown={(e) => onKey(e, i)}
