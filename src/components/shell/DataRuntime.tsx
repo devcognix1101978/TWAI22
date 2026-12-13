@@ -5,10 +5,11 @@
  *  - Binance symbol metadata (tick sizes) and periodic REST pings
  *  - ECB reference rates (Frankfurter)
  *  - Server integration status (Kite / Gemini configured?)
- *  - Paper order matching against live prices
+ *  - Paper order matching against live prices (crypto here; India in IndiaPaperRuntime)
  * Every success/failure is written to the health store; nothing is simulated.
  */
 import { useEffect } from "react";
+import { IndiaPaperRuntime } from "./IndiaPaperRuntime";
 import { CRYPTO_FX_PAIRS, CRYPTO_UNIVERSE, fetchSymbolMeta, pingBinance } from "@/lib/data/binance";
 import { getBinanceFeed, setBinanceClockOffset } from "@/lib/data/binance-feed";
 import { fetchFxBoard } from "@/lib/data/frankfurter";
@@ -151,5 +152,5 @@ export function DataRuntime() {
     });
   }, []);
 
-  return null;
+  return <IndiaPaperRuntime />;
 }
