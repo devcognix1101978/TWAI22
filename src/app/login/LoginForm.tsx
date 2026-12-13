@@ -1,11 +1,10 @@
 "use client";
-import { useRouter, useSearchParams } from "next/navigation";
+import { useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Field";
 
 export function LoginForm() {
-  const router = useRouter();
   const next = useSearchParams().get("next") || "/";
   const [state, setState] = useState<{ lock: boolean; passwordSet: boolean } | null>(null);
   const [password, setPassword] = useState("");
@@ -34,8 +33,8 @@ export function LoginForm() {
       });
       const body = (await res.json().catch(() => ({}))) as { error?: { message: string } };
       if (!res.ok) throw new Error(body.error?.message ?? `HTTP ${res.status}`);
-      router.replace(next.startsWith("/") && !next.startsWith("//") ? next : "/");
-      router.refresh();
+      // Full navigation: a soft router.replace can reuse a prefetched redirect to /login made before the cookie existed.
+      window.location.assign(next.startsWith("/") && !next.startsWith("//") ? next : "/");
     } catch (err) {
       setError((err as Error).message);
     } finally {
