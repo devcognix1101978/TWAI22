@@ -9,6 +9,10 @@
  *  - STOP buy triggers when last ≥ stop; STOP sell when last ≤ stop; fills at last price ± slippage.
  *  - Pre-trade risk: kill switch, cash / holdings, max order notional, max position notional,
  *    max daily loss.
+ *  - Futures (India paper): an order may carry `multiplier` (₹ per price point per quantity unit, e.g. a lot)
+ *    and `marginPerUnit` (₹ blocked per unit, from the broker's margin calculator). Cash then moves by margin
+ *    and P&L, and the order/position limits apply to the capital used (margin). Spot orders omit both and
+ *    behave exactly as before.
  */
 
 export type Side = "buy" | "sell";
@@ -23,6 +27,8 @@ export interface PaperOrder {
   qty: number;
   limitPrice?: number;
   stopPrice?: number;
+  multiplier?: number;
+  marginPerUnit?: number;
   status: OrderStatus;
   createdAt: number;
   updatedAt: number;
@@ -36,6 +42,9 @@ export interface Position {
   qty: number;
   avgPrice: number;
   realizedPnl: number;
+  /** Futures only: ₹ per price point per unit, and total margin currently blocked. */
+  multiplier?: number;
+  margin?: number;
 }
 
 export interface Fill {
@@ -110,6 +119,8 @@ export interface NewOrder {
   qty: number;
   limitPrice?: number;
   stopPrice?: number;
+  multiplier?: number;
+  marginPerUnit?: number;
 }
 
 function reject(state: PaperState, o: NewOrder, now: number, reason: string): PaperState {
@@ -125,16 +136,20 @@ export function preTradeCheck(state: PaperState, o: NewOrder, refPrice: number |
   if (o.type === "stop" && !(o.stopPrice && o.stopPrice > 0)) return "Stop price required.";
   const px = o.type === "limit" ? o.limitPrice! : o.type === "stop" ? o.stopPrice! : refPrice;
   if (px === null || px === undefined) return "No live price available for this symbol.";
-  const notional = px * o.qty;
-  if (notional > state.limits.maxOrderNotional)
-    return `Order notional ${notional.toFixed(2)} exceeds limit ${state.limits.maxOrderNotional}.`;
+  const mult = o.multiplier ?? 1;
+  const notional = px * o.qty * mult;
   const pos = state.positions[o.symbol];
+  const margined = o.marginPerUnit !== undefined && o.side === "buy";
+  const closingMargined = o.side === "sell" && pos?.margin !== undefined;
+  const capital = margined ? o.marginPerUnit! * o.qty : closingMargined ? 0 : notional;
+  if (capital > state.limits.maxOrderNotional)
+    return `Order ${margined ? "margin" : "notional"} ${capital.toFixed(2)} exceeds limit ${state.limits.maxOrderNotional}.`;
   if (o.side === "buy") {
-    const after = ((pos?.qty ?? 0) + o.qty) * px;
+    const after = margined ? (pos?.margin ?? 0) + capital : ((pos?.qty ?? 0) + o.qty) * px;
     if (after > state.limits.maxPositionNotional)
       return `Position would reach ${after.toFixed(2)}, above limit ${state.limits.maxPositionNotional}.`;
     const reserved = reservedCash(state);
-    if (notional * (1 + state.feeBps / 10_000) > state.cash - reserved) return "Insufficient paper cash.";
+    if (capital + notional * (state.feeBps / 10_000) > state.cash - reserved) return margined ? "Insufficient paper cash for the margin." : "Insufficient paper cash.";
   } else {
     const reservedQty = state.orders
       .filter((x) => x.status === "open" && x.side === "sell" && x.symbol === o.symbol)
@@ -149,25 +164,42 @@ export function preTradeCheck(state: PaperState, o: NewOrder, refPrice: number |
 function reservedCash(state: PaperState): number {
   return state.orders
     .filter((x) => x.status === "open" && x.side === "buy")
-    .reduce((a, x) => a + x.qty * (x.limitPrice ?? x.stopPrice ?? 0) * (1 + state.feeBps / 10_000), 0);
+    .reduce((a, x) => {
+      const n = x.qty * (x.limitPrice ?? x.stopPrice ?? 0) * (x.multiplier ?? 1);
+      return a + (x.marginPerUnit !== undefined ? x.marginPerUnit * x.qty : n) + n * (state.feeBps / 10_000);
+    }, 0);
 }
 
 function applyFill(state: PaperState, order: PaperOrder, price: number, now: number): PaperState {
-  const fee = price * order.qty * (state.feeBps / 10_000);
   const pos: Position = state.positions[order.symbol] ?? { symbol: order.symbol, qty: 0, avgPrice: 0, realizedPnl: 0 };
+  const mult = pos.multiplier ?? order.multiplier ?? 1;
+  const fee = price * order.qty * mult * (state.feeBps / 10_000);
   let cash = state.cash;
   let realized = 0;
   let next: Position;
   if (order.side === "buy") {
     const newQty = pos.qty + order.qty;
     next = { ...pos, qty: newQty, avgPrice: (pos.qty * pos.avgPrice + order.qty * price) / newQty };
-    cash -= price * order.qty + fee;
+    if (order.marginPerUnit !== undefined) {
+      const m = order.marginPerUnit * order.qty;
+      next.multiplier = mult;
+      next.margin = (pos.margin ?? 0) + m;
+      cash -= m + fee;
+    } else {
+      cash -= price * order.qty + fee;
+    }
     realized = -fee;
   } else {
-    realized = (price - pos.avgPrice) * order.qty - fee;
+    realized = (price - pos.avgPrice) * order.qty * mult - fee;
     const newQty = pos.qty - order.qty;
     next = { ...pos, qty: newQty < 1e-12 ? 0 : newQty, avgPrice: newQty < 1e-12 ? 0 : pos.avgPrice };
-    cash += price * order.qty - fee;
+    if (pos.margin !== undefined) {
+      const released = pos.qty > 0 ? (pos.margin * order.qty) / pos.qty : 0;
+      next.margin = newQty < 1e-12 ? 0 : pos.margin - released;
+      cash += released + (price - pos.avgPrice) * order.qty * mult - fee;
+    } else {
+      cash += price * order.qty - fee;
+    }
   }
   next.realizedPnl = pos.realizedPnl + realized;
   const filled: PaperOrder = { ...order, status: "filled", fillPrice: price, fee, updatedAt: now };
@@ -258,6 +290,7 @@ export function valuePortfolio(state: PaperState, prices: Record<string, LivePri
   let positionsValue = 0;
   let unrealized = 0;
   let realized = 0;
+  let gross = 0;
   const unpriced: string[] = [];
   for (const p of Object.values(state.positions)) {
     realized += p.realizedPnl;
@@ -266,15 +299,23 @@ export function valuePortfolio(state: PaperState, prices: Record<string, LivePri
     const fresh = lp && now - lp.ts <= STALE_PRICE_MS * 4;
     const mark = fresh ? lp.price : p.avgPrice;
     if (!fresh) unpriced.push(p.symbol);
-    positionsValue += p.qty * mark;
-    unrealized += p.qty * (mark - p.avgPrice);
+    const mult = p.multiplier ?? 1;
+    const u = p.qty * mult * (mark - p.avgPrice);
+    if (p.margin !== undefined) {
+      positionsValue += p.margin + u;
+      gross += p.qty * mult * mark;
+    } else {
+      positionsValue += p.qty * mark;
+      gross += p.qty * mark;
+    }
+    unrealized += u;
   }
   return {
     equity: state.cash + positionsValue,
     positionsValue,
     unrealizedPnl: unrealized,
     realizedPnl: realized,
-    grossExposure: positionsValue,
+    grossExposure: gross,
     unpriced,
   };
 }

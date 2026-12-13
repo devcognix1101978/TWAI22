@@ -14,7 +14,7 @@ export async function GET(req: NextRequest) {
   const auth = await requireKite();
   if ("response" in auth) return auth.response;
   const exchange = req.nextUrl.searchParams.get("exchange") as Exchange | null;
-  if (!exchange || !["NSE", "BSE", "MCX"].includes(exchange)) return jsonError("exchange must be NSE, BSE or MCX", 400, "bad_request");
+  if (!exchange || !["NSE", "BSE", "MCX", "NFO", "BFO"].includes(exchange)) return jsonError("exchange must be NSE, BSE, MCX, NFO or BFO", 400, "bad_request");
   try {
     const all = await kite.instruments(auth.session, exchange);
     let picked: Instrument[] = [];

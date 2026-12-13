@@ -7,15 +7,21 @@ import type { BrokerQuote } from "@/lib/brokers/types";
 import { intervalSeconds, type Candle, type Interval } from "@/lib/market/types";
 import { allHold, anyHolds, SeriesCache, warmupBars } from "@/lib/strategy/evaluate";
 import type { Strategy } from "@/lib/strategy/types";
+import { sessionStatus, type Segment } from "@/lib/market/calendar";
 import { createPaperState, type LivePrice, type PaperState } from "./engine";
+import { paperSpec } from "./contracts";
 
 export type PaperExchange = "NSE" | "BSE";
+export { INDIA_INDEX_SYMBOLS } from "./contracts";
 
-/** Index symbols can be charted and backtested but not bought; paper trading refuses them. */
-export const INDIA_INDEX_SYMBOLS = new Set(["NIFTY 50", "NIFTY BANK", "SENSEX"]);
-
+/** Every NSE/BSE stock, the three index futures and the MCX futures with a known contract spec. */
 export function isTradableIndia(exchange: string, symbol: string): boolean {
-  return (exchange === "NSE" || exchange === "BSE") && !INDIA_INDEX_SYMBOLS.has(symbol.toUpperCase());
+  return paperSpec(exchange, symbol) !== null;
+}
+
+/** Which session rules apply to a quote/position key like "NSE:INFY", "NFO:NIFTY29DEC26FUT", "MCX:GOLD05FEB27FUT". */
+export function segmentOf(key: string): Segment {
+  return key.startsWith("MCX:") ? "mcx" : "equity";
 }
 
 /** Paper account defaults sized for ₹: ₹10 lakh cash, ₹2.5 lakh per order, ₹5 lakh per position, ₹25k daily loss. */
@@ -28,15 +34,9 @@ export function createIndiaPaperState(startingCash = 1_000_000): PaperState {
   };
 }
 
-const IST_MS = 330 * 60_000;
-
-/** Regular NSE/BSE cash session: Mon–Fri 09:15–15:30 IST. Exchange holidays are caught by quote freshness instead. */
-export function isSessionOpen(now: number): boolean {
-  const d = new Date(now + IST_MS);
-  const dow = d.getUTCDay();
-  if (dow === 0 || dow === 6) return false;
-  const mins = d.getUTCHours() * 60 + d.getUTCMinutes();
-  return mins >= 9 * 60 + 15 && mins < 15 * 60 + 30;
+/** Regular session including the published holiday calendar (NSE/BSE/NFO/BFO, or MCX for "mcx"). */
+export function isSessionOpen(now: number, segment: Segment = "equity"): boolean {
+  return sessionStatus(segment, now).open;
 }
 
 /** A trade within this window counts as live. Liquid NSE stocks trade every second; 2 min tolerates thin names. */
@@ -58,7 +58,7 @@ export function indiaLivePrice(q: BrokerQuote | undefined, receivedAt: number): 
   if (!q || !(q.lastPrice > 0)) return null;
   const traded = parseExchangeTime(q.lastTradeTime);
   const recent = Number.isFinite(traded) && receivedAt - traded <= INDIA_TRADE_FRESH_MS;
-  if (isSessionOpen(receivedAt) && recent) return { price: q.lastPrice, ts: receivedAt };
+  if (isSessionOpen(receivedAt, segmentOf(q.instrument)) && recent) return { price: q.lastPrice, ts: receivedAt };
   return { price: q.lastPrice, ts: Number.isFinite(traded) ? traded : 0 };
 }
 
@@ -91,11 +91,15 @@ export function checkBracket(strategy: Pick<Strategy, "stopLossPct" | "takeProfi
   return null;
 }
 
-/** Whole shares for an entry sized at `pct`% of equity, capped by free cash after fees. */
-export function entryQty(equity: number, cash: number, pct: number, price: number, feeBps: number): number {
+/**
+ * Whole shares (or lots) for an entry sized at `pct`% of equity, capped by free cash.
+ * Equities: capital per unit = price. Futures: capital per lot = margin per lot; fees on price × point value.
+ */
+export function entryQty(equity: number, cash: number, pct: number, price: number, feeBps: number, futures?: { marginPerLot: number; pointValue: number }): number {
   if (!(price > 0)) return 0;
   const budget = Math.min((equity * Math.min(Math.max(pct, 1), 100)) / 100, cash);
-  return Math.max(0, Math.floor(budget / (price * (1 + feeBps / 10_000))));
+  const perUnit = futures ? futures.marginPerLot + price * futures.pointValue * (feeBps / 10_000) : price * (1 + feeBps / 10_000);
+  return Math.max(0, Math.floor(budget / perUnit));
 }
 
 /** Bars to request for a strategy (warm-up + margin), bounded so intraday requests stay small. */

@@ -16,7 +16,7 @@ export async function GET(req: NextRequest) {
   const token = Number(sp.get("token"));
   const interval = sp.get("interval") ?? "day";
   const days = Math.min(Math.max(Number(sp.get("days") ?? 365), 1), 2000);
-  if (!exchange || !["NSE", "BSE", "MCX"].includes(exchange) || !Number.isInteger(token) || token <= 0 || !INTERVALS.has(interval)) {
+  if (!exchange || !["NSE", "BSE", "MCX", "NFO", "BFO"].includes(exchange) || !Number.isInteger(token) || token <= 0 || !INTERVALS.has(interval)) {
     return jsonError("Bad exchange, token or interval", 400, "bad_request");
   }
   try {

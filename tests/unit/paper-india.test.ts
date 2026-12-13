@@ -46,10 +46,11 @@ describe("India session and quote freshness", () => {
     expect(Number.isNaN(parseExchangeTime(null))).toBe(true);
   });
 
-  it("refuses indices and MCX for paper", () => {
-    expect(isTradableIndia("NSE", "NIFTY 50")).toBe(false);
-    expect(isTradableIndia("BSE", "SENSEX")).toBe(false);
-    expect(isTradableIndia("MCX", "GOLD")).toBe(false);
+  it("trades stocks directly and indices/MCX through futures", () => {
+    expect(isTradableIndia("NSE", "NIFTY 50")).toBe(true);
+    expect(isTradableIndia("BSE", "SENSEX")).toBe(true);
+    expect(isTradableIndia("MCX", "GOLD")).toBe(true);
+    expect(isTradableIndia("MCX", "ALUMINIUM")).toBe(false);
     expect(isTradableIndia("NSE", "RELIANCE")).toBe(true);
   });
 });

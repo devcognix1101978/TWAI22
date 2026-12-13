@@ -3,6 +3,7 @@ import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import { cancelOrder, matchOnPrice, setKillSwitch, submitOrder, type LivePrice, type NewOrder, type PaperState, type RiskLimits } from "@/lib/paper/engine";
 import { createIndiaPaperState } from "@/lib/paper/india";
+import type { PaperContract } from "@/lib/paper/contracts";
 
 export interface RunnerEvent {
   t: number;
@@ -14,8 +15,10 @@ export interface RunnerEvent {
 export interface StrategyRun {
   id: string;
   strategyId: string;
-  /** "NSE:RELIANCE" — the quote/position key. */
+  /** Strategy's own symbol, "NSE:NIFTY 50" or "MCX:GOLD": its candles drive the signals. */
   key: string;
+  /** What the run trades: same as key for stocks, the current futures contract ("NFO:NIFTY29DEC26FUT") otherwise. */
+  tradeKey: string | null;
   status: "running" | "stopped";
   startedAt: number;
   stoppedAt?: number;
@@ -28,6 +31,8 @@ export interface StrategyRun {
 interface Store {
   state: PaperState;
   runs: StrategyRun[];
+  contracts: Record<string, PaperContract>;
+  upsertContract: (c: PaperContract) => void;
   submit: (o: NewOrder, live: LivePrice | null) => void;
   cancel: (id: string) => void;
   onPrice: (symbol: string, price: number) => void;
@@ -48,6 +53,8 @@ export const usePaperIndia = create<Store>()(
     (set) => ({
       state: createIndiaPaperState(),
       runs: [],
+      contracts: {},
+      upsertContract: (c) => set((s) => ({ contracts: { ...s.contracts, [c.key]: c } })),
       submit: (o, live) => set((s) => ({ state: submitOrder(s.state, o, live, Date.now()) })),
       cancel: (id) => set((s) => ({ state: cancelOrder(s.state, id, Date.now()) })),
       onPrice: (symbol, price) =>
@@ -68,7 +75,15 @@ export const usePaperIndia = create<Store>()(
       patchRun: (id, patch) => set((s) => ({ runs: s.runs.map((r) => (r.id === id ? { ...r, ...patch } : r)) })),
       logRun: (id, ev) => set((s) => ({ runs: s.runs.map((r) => (r.id === id ? { ...r, events: [{ t: Date.now(), ...ev }, ...r.events].slice(0, MAX_EVENTS) } : r)) })),
     }),
-    { name: "twai.paper.india", version: 1 },
+    {
+      name: "twai.paper.india",
+      version: 2,
+      migrate: (persisted, from) => {
+        const p = persisted as Partial<Store> & { runs?: StrategyRun[] };
+        if (from < 2) return { ...p, contracts: {}, runs: (p.runs ?? []).map((r) => ({ ...r, tradeKey: r.tradeKey ?? null })) } as Store;
+        return p as Store;
+      },
+    },
   ),
 );
 
@@ -76,6 +91,6 @@ export function indiaWatchKeys(state: PaperState, runs: StrategyRun[]): string[]
   const s = new Set<string>();
   for (const o of state.orders) if (o.status === "open") s.add(o.symbol);
   for (const p of Object.values(state.positions)) if (p.qty > 0) s.add(p.symbol);
-  for (const r of runs) if (r.status === "running") s.add(r.key);
+  for (const r of runs) if (r.status === "running" && r.tradeKey) s.add(r.tradeKey);
   return Array.from(s).sort();
 }

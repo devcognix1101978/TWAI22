@@ -11,7 +11,10 @@ import { useNow } from "@/lib/hooks/useNow";
 import { uid } from "@/lib/id";
 import { intervalLabel } from "@/lib/market/types";
 import { STALE_PRICE_MS, valuePortfolio, type Fill, type LivePrice, type OrderType, type PaperOrder, type Position, type Side } from "@/lib/paper/engine";
-import { indiaLivePrice, isSessionOpen, parseExchangeTime, isTradableIndia, type PaperExchange } from "@/lib/paper/india";
+import { indiaLivePrice, parseExchangeTime, isTradableIndia, type PaperExchange } from "@/lib/paper/india";
+import { MCX_SPECS, marginLooksRight, paperSpec, type PaperContract } from "@/lib/paper/contracts";
+import { buildOrder, fetchMarginPerLot, resolvePaperContract } from "@/lib/paper/resolve";
+import { sessionStatus } from "@/lib/market/calendar";
 import { PROVIDER_LABEL, useBroker } from "@/lib/store/broker";
 import { useIndiaQuotes } from "@/lib/store/indiaQuotes";
 import { usePaperIndia, type StrategyRun } from "@/lib/store/paperIndia";
@@ -41,7 +44,8 @@ function Summary() {
   const now = useNow(1000) ?? Date.now();
   const v = valuePortfolio(state, marks, now);
   const ret = v.equity / state.startingCash - 1;
-  const open = isSessionOpen(now);
+  const eq = sessionStatus("equity", now);
+  const mx = sessionStatus("mcx", now);
   const items: [string, string, "bull" | "bear" | null, string][] = [
     ["Equity", formatINR(v.equity), null, `${formatPercent(ret)} since start`],
     ["Cash", formatINR(state.cash), null, "₹ (paper)"],
@@ -51,8 +55,11 @@ function Summary() {
   return (
     <div className="flex flex-col gap-2">
       <div className="flex flex-wrap items-center gap-2 text-[12px]">
-        <Badge tone={open ? "bull" : "neutral"}>{open ? "NSE/BSE session open" : "NSE/BSE closed"}</Badge>
-        <span className="text-fg-muted">Regular session Mon–Fri 09:15–15:30 IST. Market orders need a trade in the last 2 minutes.</span>
+        <Badge tone={eq.open ? "bull" : "neutral"}>NSE · BSE · F&amp;O: {eq.label}</Badge>
+        <Badge tone={mx.open ? "bull" : "neutral"}>MCX: {mx.label}</Badge>
+        <span className="text-fg-muted">
+          Exchange holiday calendars applied{!eq.calendarKnown || !mx.calendarKnown ? " (this year's list isn't published yet, so unlisted holidays are caught by missing trades)" : ""}. Market orders also need a trade in the last 2 minutes.
+        </span>
       </div>
       <dl className="grid grid-cols-2 gap-2 lg:grid-cols-4">
         {items.map(([k, val, tone, hint]) => (
@@ -68,55 +75,118 @@ function Summary() {
   );
 }
 
+type TicketKind = "stock" | "index" | "mcx";
+const INDEX_CHOICES = [
+  { value: "NSE:NIFTY 50", label: "NIFTY (NFO)" },
+  { value: "NSE:NIFTY BANK", label: "BANKNIFTY (NFO)" },
+  { value: "BSE:SENSEX", label: "SENSEX (BFO)" },
+];
+
 function Ticket() {
+  const provider = useBroker((s) => s.status?.india.provider) ?? "angel";
+  const [kind, setKind] = useState<TicketKind>("stock");
   const [exchange, setExchange] = useState<PaperExchange>("NSE");
-  const symbols = indiaSymbols(exchange).filter((s) => isTradableIndia(exchange, s));
-  const [symbol, setSymbol] = useState(symbols[0] ?? "RELIANCE");
+  const stockSymbols = indiaSymbols(exchange).filter((s) => paperSpec(exchange, s)?.kind === "equity");
+  const mcxSymbols = Object.keys(MCX_SPECS);
+  const [stock, setStock] = useState(stockSymbols[0] ?? "RELIANCE");
+  const [index, setIndex] = useState(INDEX_CHOICES[0]!.value);
+  const [mcx, setMcx] = useState(mcxSymbols[0]!);
   const [side, setSide] = useState<Side>("buy");
   const [type, setType] = useState<OrderType>("market");
   const [qty, setQty] = useState("");
   const [px, setPx] = useState("");
-  const key = `${exchange}:${symbol}`;
+  const [contract, setContract] = useState<{ kind: "loading" } | { kind: "ok"; c: PaperContract } | { kind: "error"; message: string }>({ kind: "loading" });
+  const [margin, setMargin] = useState<{ kind: "idle" } | { kind: "loading" } | { kind: "ok"; perLot: number } | { kind: "error"; message: string }>({ kind: "idle" });
+  const [sym, symExchange] = kind === "stock" ? [stock, exchange as string] : kind === "index" ? [index.slice(4), index.slice(0, 3)] : [mcx, "MCX"];
   const setFocus = useIndiaQuotes((s) => s.setFocus);
-  const quote = useIndiaQuotes((s) => s.quotes[key]);
-  const at = useIndiaQuotes((s) => s.receivedAt[key]);
+  const upsertContract = usePaperIndia((s) => s.upsertContract);
+  const c = contract.kind === "ok" ? contract.c : null;
+  const quote = useIndiaQuotes((s) => (c ? s.quotes[c.key] : undefined));
+  const at = useIndiaQuotes((s) => (c ? s.receivedAt[c.key] : undefined));
   const submit = usePaperIndia((s) => s.submit);
   const kill = usePaperIndia((s) => s.state.killSwitch);
   const { push } = useToast();
   const now = useNow(1000) ?? Date.now();
 
   useEffect(() => {
-    setFocus(key);
-    return () => setFocus(null);
-  }, [key, setFocus]);
-  useEffect(() => {
-    if (!symbols.includes(symbol)) setSymbol(symbols[0] ?? "");
+    if (!stockSymbols.includes(stock)) setStock(stockSymbols[0] ?? "");
   }, [exchange]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => setPx(""), [key, type]);
+
+  useEffect(() => {
+    let alive = true;
+    setContract({ kind: "loading" });
+    setMargin({ kind: "idle" });
+    resolvePaperContract(provider, symExchange, sym)
+      .then((r) => {
+        if (!alive) return;
+        upsertContract(r);
+        setContract({ kind: "ok", c: r });
+        setFocus(r.key);
+        if (r.kind === "future") {
+          setMargin({ kind: "loading" });
+          fetchMarginPerLot(provider, r, 1)
+            .then((m) => alive && setMargin({ kind: "ok", perLot: m }))
+            .catch((e: Error) => alive && setMargin({ kind: "error", message: e.message }));
+        }
+      })
+      .catch((e: Error) => alive && setContract({ kind: "error", message: e.message }));
+    return () => {
+      alive = false;
+      setFocus(null);
+    };
+  }, [provider, symExchange, sym, setFocus, upsertContract]);
+  useEffect(() => setPx(""), [sym, type]);
 
   const live = indiaLivePrice(quote, at ?? 0);
   const fresh = live && now - live.ts <= STALE_PRICE_MS;
   const q = Math.floor(Number(qty));
   const ref = type === "market" ? quote?.lastPrice : Number(px);
-  const notional = q > 0 && ref ? q * ref : null;
+  const notional = c && q > 0 && ref ? q * ref * c.pointValue : null;
+  const marginOk = c?.kind !== "future" || (margin.kind === "ok" && (!quote || marginLooksRight(margin.perLot, quote.lastPrice, c.pointValue)));
+  const isFuture = c?.kind === "future";
 
   const onSubmit = () => {
+    if (!c) return;
     const id = uid("pi_");
-    submit({ id, symbol: key, side, type, qty: q, limitPrice: type === "limit" ? Number(px) : undefined, stopPrice: type === "stop" ? Number(px) : undefined }, live);
+    submit(
+      buildOrder(c, { id, side, type, qty: q, limitPrice: type === "limit" ? Number(px) : undefined, stopPrice: type === "stop" ? Number(px) : undefined, marginPerLot: margin.kind === "ok" ? margin.perLot : undefined }),
+      live,
+    );
     const o = usePaperIndia.getState().state.orders.find((x) => x.id === id);
     if (!o) return;
+    const what = `${q}${isFuture ? " lot(s)" : ""} ${c.tradingsymbol}`;
     if (o.status === "rejected") push({ tone: "error", title: "Order rejected", body: o.reason });
-    else if (o.status === "filled") push({ tone: "success", title: `${side === "buy" ? "Bought" : "Sold"} ${q} ${key}`, body: `Filled at ${formatINR(o.fillPrice)} (paper)` });
-    else push({ tone: "info", title: "Order working", body: `${type.toUpperCase()} ${side} ${q} ${key} @ ₹${px}` });
+    else if (o.status === "filled") push({ tone: "success", title: `${side === "buy" ? "Bought" : "Sold"} ${what}`, body: `Filled at ${formatINR(o.fillPrice)} (paper)` });
+    else push({ tone: "info", title: "Order working", body: `${type.toUpperCase()} ${side} ${what} @ ₹${px}` });
     setQty("");
   };
 
   return (
     <form className="flex flex-col gap-3" onSubmit={(e) => { e.preventDefault(); onSubmit(); }} aria-label="India paper order ticket">
-      <div className="grid grid-cols-[90px_minmax(0,1fr)] gap-2">
-        <Select label="Exchange" value={exchange} onChange={(e) => setExchange(e.target.value as PaperExchange)} options={[{ value: "NSE", label: "NSE" }, { value: "BSE", label: "BSE" }]} />
-        <Select label="Stock" value={symbol} onChange={(e) => setSymbol(e.target.value)} options={symbols.map((s) => ({ value: s, label: s }))} />
-      </div>
+      <Tabs idBase="ikind" label="Instrument" size="sm" controlsPanels={false} value={kind} onChange={(v) => setKind(v as TicketKind)} items={[{ id: "stock", label: "Stocks" }, { id: "index", label: "Index futures" }, { id: "mcx", label: "MCX futures" }]} />
+      {kind === "stock" ? (
+        <div className="grid grid-cols-[90px_minmax(0,1fr)] gap-2">
+          <Select label="Exchange" value={exchange} onChange={(e) => setExchange(e.target.value as PaperExchange)} options={[{ value: "NSE", label: "NSE" }, { value: "BSE", label: "BSE" }]} />
+          <Select label="Stock" value={stock} onChange={(e) => setStock(e.target.value)} options={stockSymbols.map((s) => ({ value: s, label: s }))} />
+        </div>
+      ) : kind === "index" ? (
+        <Select label="Index future (front month)" value={index} onChange={(e) => setIndex(e.target.value)} options={INDEX_CHOICES} />
+      ) : (
+        <Select label="Commodity future (front month)" value={mcx} onChange={(e) => setMcx(e.target.value)} options={mcxSymbols.map((s) => ({ value: s, label: s }))} />
+      )}
+      {contract.kind === "error" ? <StateView state="error" compact title="Contract unavailable" description={contract.message} /> : null}
+      {isFuture && c ? (
+        <dl className="grid grid-cols-2 gap-x-3 gap-y-1 rounded-md border border-line px-3 py-2 text-[12px]">
+          <dt className="text-fg-muted">Contract</dt><dd className="num text-right">{c.tradingsymbol}</dd>
+          <dt className="text-fg-muted">Expiry</dt><dd className="num text-right">{c.expiry ?? "—"}</dd>
+          <dt className="text-fg-muted">Lot</dt><dd className="text-right">{c.lot}</dd>
+          <dt className="text-fg-muted">₹ per point per lot</dt><dd className="num text-right">{c.pointValue.toLocaleString("en-IN")}</dd>
+          <dt className="text-fg-muted">Margin per lot</dt>
+          <dd className="num text-right">{margin.kind === "ok" ? formatINR(margin.perLot, 0) : margin.kind === "loading" ? "…" : margin.kind === "error" ? <span className="text-bear">unavailable</span> : "—"}</dd>
+        </dl>
+      ) : null}
+      {margin.kind === "error" ? <p className="text-[12px] text-bear">{margin.message}</p> : null}
+      {isFuture && margin.kind === "ok" && !marginOk ? <p className="text-[12px] text-bear">The broker&apos;s margin doesn&apos;t fit this contract&apos;s value, so it can&apos;t be simulated right now.</p> : null}
       <div className="rounded-md border border-line bg-surface-2 px-3 py-2">
         <p className="eyebrow">Last traded price</p>
         {quote ? <PriceCell value={quote.lastPrice} decimals={2} size="lg" className="-ml-1" /> : <span className="num block text-lg text-fg-muted">—</span>}
@@ -133,18 +203,21 @@ function Ticket() {
       </div>
       <Tabs idBase="iotype" label="Order type" size="sm" controlsPanels={false} items={[{ id: "market", label: "Market" }, { id: "limit", label: "Limit" }, { id: "stop", label: "Stop" }]} value={type} onChange={(v) => setType(v as OrderType)} />
       <div className="grid grid-cols-2 gap-2">
-        <Input label="Quantity (shares)" mono type="number" inputMode="numeric" step={1} min={1} value={qty} onChange={(e) => setQty(e.target.value)} required />
+        <Input label={isFuture ? "Quantity (lots)" : "Quantity (shares)"} mono type="number" inputMode="numeric" step={1} min={1} value={qty} onChange={(e) => setQty(e.target.value)} required />
         {type !== "market" ? (
           <Input label={type === "limit" ? "Limit price (₹)" : "Stop price (₹)"} mono type="number" inputMode="decimal" step={0.05} min={0} value={px} onChange={(e) => setPx(e.target.value)} placeholder={quote ? quote.lastPrice.toFixed(2) : ""} required />
         ) : (
           <div className="flex flex-col justify-end pb-2 text-[12px] text-fg-muted">Fills at live price ± slippage</div>
         )}
       </div>
-      <p className="num text-[12px] text-fg-secondary">Est. value: {notional ? formatINR(notional) : "—"}</p>
+      <p className="num text-[12px] text-fg-secondary">
+        {isFuture ? "Contract value" : "Est. value"}: {notional ? formatINR(notional, 0) : "—"}
+        {isFuture && margin.kind === "ok" && q > 0 ? ` · margin ${formatINR(margin.perLot * q, 0)}` : ""}
+      </p>
       {kill ? <Badge tone="bear">Kill switch engaged — orders blocked</Badge> : null}
-      {type === "market" && !fresh ? <p className="text-[12px] text-warn">No live trade right now (market closed or symbol idle), so market orders will be rejected. Limit and stop orders can wait for the open.</p> : null}
-      <Button type="submit" variant="primary" disabled={!(q > 0) || (type !== "market" && !(Number(px) > 0))}>Place paper {side} order</Button>
-      <p className="text-[11px] text-fg-muted">Paper only. Priced from your broker&apos;s live quotes; no order is sent to the exchange.</p>
+      {type === "market" && c && !fresh ? <p className="text-[12px] text-warn">No live trade right now (market closed or contract idle), so market orders will be rejected. Limit and stop orders can wait for the open.</p> : null}
+      <Button type="submit" variant="primary" disabled={!c || !(q > 0) || (type !== "market" && !(Number(px) > 0)) || (side === "buy" && !marginOk)}>Place paper {side} order</Button>
+      <p className="text-[11px] text-fg-muted">Paper only. Priced from your broker&apos;s live quotes{isFuture ? " with its real margin" : ""}; no order is sent to the exchange.</p>
     </form>
   );
 }
@@ -153,6 +226,7 @@ const STATUS_TONE = { open: "info", filled: "bull", cancelled: "neutral", reject
 
 function Blotter() {
   const state = usePaperIndia((s) => s.state);
+  const contracts = usePaperIndia((s) => s.contracts);
   const cancel = usePaperIndia((s) => s.cancel);
   const submit = usePaperIndia((s) => s.submit);
   const tz = useSettings((s) => s.tz);
@@ -164,15 +238,16 @@ function Blotter() {
   const hist = state.orders.filter((o) => o.status !== "open");
   const mark = (p: Position) => marks[p.symbol]?.price ?? null;
   const posCols: Column<Position>[] = [
-    { key: "s", header: "Symbol", sortValue: (p) => p.symbol, cell: (p) => <Link href={`/markets/${p.symbol.slice(0, 3).toLowerCase()}-${encodeURIComponent(p.symbol.slice(4))}`} className="num font-semibold hover:text-brand-aqua-text">{p.symbol}</Link> },
-    { key: "q", header: "Qty", align: "right", cell: (p) => <span className="num">{p.qty}</span> },
+    { key: "s", header: "Symbol", sortValue: (p) => p.symbol, cell: (p) => (p.margin !== undefined ? <span className="num font-semibold">{p.symbol}{contracts[p.symbol]?.expiry ? <span className="ml-1 text-[11px] font-normal text-fg-muted">exp {contracts[p.symbol]!.expiry}</span> : null}</span> : <Link href={`/markets/${p.symbol.slice(0, 3).toLowerCase()}-${encodeURIComponent(p.symbol.slice(4))}`} className="num font-semibold hover:text-brand-aqua-text">{p.symbol}</Link>) },
+    { key: "q", header: "Qty", align: "right", cell: (p) => <span className="num">{p.qty}{p.margin !== undefined ? " lot" : ""}</span> },
     { key: "a", header: "Avg", align: "right", hideBelow: "sm", cell: (p) => <span className="num">{formatINR(p.avgPrice)}</span> },
     { key: "m", header: "LTP", align: "right", cell: (p) => { const m = mark(p); return m === null ? <Badge tone="warn">no quote</Badge> : <PriceCell value={m} decimals={2} reference={p.avgPrice} />; } },
-    { key: "u", header: "Unrealised", align: "right", sortValue: (p) => p.qty * ((mark(p) ?? p.avgPrice) - p.avgPrice), cell: (p) => { const m = mark(p) ?? p.avgPrice; const u = p.qty * (m - p.avgPrice); return <span className={cn("num", u > 0 ? "text-bull" : u < 0 ? "text-bear" : "")}>{formatSigned(u)} <span className="text-[11px]">({formatPercent(m / p.avgPrice - 1)})</span></span>; } },
+    { key: "u", header: "Unrealised", align: "right", sortValue: (p) => p.qty * (p.multiplier ?? 1) * ((mark(p) ?? p.avgPrice) - p.avgPrice), cell: (p) => { const m = mark(p) ?? p.avgPrice; const u = p.qty * (p.multiplier ?? 1) * (m - p.avgPrice); return <span className={cn("num", u > 0 ? "text-bull" : u < 0 ? "text-bear" : "")}>{formatSigned(u)} <span className="text-[11px]">({formatPercent(m / p.avgPrice - 1)})</span></span>; } },
     { key: "x", header: <span className="sr-only">Actions</span>, align: "right", cell: (p) => (
       <Button size="sm" variant="outline" onClick={() => {
         const id = uid("pi_");
-        submit({ id, symbol: p.symbol, side: "sell", type: "market", qty: p.qty }, live[p.symbol] ?? null);
+        const c = contracts[p.symbol];
+        submit(c ? buildOrder(c, { id, side: "sell", type: "market", qty: p.qty }) : { id, symbol: p.symbol, side: "sell", type: "market", qty: p.qty }, live[p.symbol] ?? null);
         const o = usePaperIndia.getState().state.orders.find((x) => x.id === id);
         push(o?.status === "filled" ? { tone: "success", title: `Closed ${p.symbol}`, body: `at ${formatINR(o.fillPrice)}` } : { tone: "error", title: "Close rejected", body: o?.reason });
       }}>Close</Button>
@@ -224,22 +299,21 @@ function Runner() {
   const removeRun = usePaperIndia((s) => s.removeRun);
   const tz = useSettings((s) => s.tz);
   const eligible = strategies.filter((s) => isIndiaVenue(s.venue) && isTradableIndia(s.venue.toUpperCase(), s.symbol));
-  const blocked = strategies.filter((s) => isIndiaVenue(s.venue) && !isTradableIndia(s.venue.toUpperCase(), s.symbol));
   const [pick, setPick] = useState("");
   const chosen = eligible.find((s) => s.id === pick) ?? eligible[0];
   const running = new Set(runs.filter((r) => r.status === "running").map((r) => r.strategyId));
 
   const start = () => {
     if (!chosen) return;
-    const run: StrategyRun = { id: uid("run_"), strategyId: chosen.id, key: `${chosen.venue.toUpperCase()}:${chosen.symbol}`, status: "running", startedAt: Date.now(), lastBarTime: null, lastCheckAt: null, events: [{ t: Date.now(), level: "info", msg: "Started" }] };
+    const run: StrategyRun = { id: uid("run_"), strategyId: chosen.id, key: `${chosen.venue.toUpperCase()}:${chosen.symbol}`, tradeKey: null, status: "running", startedAt: Date.now(), lastBarTime: null, lastCheckAt: null, events: [{ t: Date.now(), level: "info", msg: "Started" }] };
     startRun(run);
   };
 
   return (
     <div className="flex flex-col gap-3">
       {eligible.length === 0 ? (
-        <StateView state="empty" compact title="No Indian stock strategies yet"
-          description={blocked.length ? "Your Indian strategies are on indices (NIFTY 50, NIFTY BANK, SENSEX), which can't be bought. Make one on a stock to paper-trade it." : "Create a strategy on an NSE or BSE stock to run it here on live prices."}
+        <StateView state="empty" compact title="No Indian strategies yet"
+          description="Create a strategy on an NSE/BSE stock, NIFTY, BANKNIFTY, SENSEX or an MCX commodity to run it here on live prices."
           action={<Link href="/strategies"><Button variant="primary" icon="plus">New strategy</Button></Link>} />
       ) : (
         <form className="grid grid-cols-1 items-end gap-2 sm:grid-cols-[minmax(0,1fr)_auto]" onSubmit={(e) => { e.preventDefault(); start(); }}>
@@ -248,7 +322,7 @@ function Runner() {
         </form>
       )}
       {chosen ? <p className="text-[12px] text-fg-muted">Entry: {chosen.entry.map(conditionLabel).join(" AND ")} · Exit: {chosen.exit.length ? chosen.exit.map(conditionLabel).join(" OR ") : "none"}{chosen.stopLossPct ? ` · SL ${chosen.stopLossPct}%` : ""}{chosen.takeProfitPct ? ` · TP ${chosen.takeProfitPct}%` : ""} · size {chosen.positionSizePct}% of equity</p> : null}
-      <p className="text-[12px] text-fg-muted">Signals are checked when each bar closes and fill at the live price; stop-loss and take-profit are checked on every quote. The runner works only while a TWAI tab is open.</p>
+      <p className="text-[12px] text-fg-muted">Signals are checked when each bar closes and fill at the live price; stop-loss and take-profit are checked on every quote. Indices trade as their front-month future (signals from the index itself), MCX as its front-month future, both sized by the broker&apos;s real margin. Futures roll when flat and are squared off 15 minutes before the close on expiry day.</p>
       {runs.length ? (
         <ul className="flex flex-col gap-2">
           {runs.map((r) => {
@@ -257,7 +331,7 @@ function Runner() {
               <li key={r.id} className="rounded-md border border-line p-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="min-w-0">
-                    <p className="truncate text-sm font-semibold">{st?.name ?? "Deleted strategy"} <span className="num text-fg-muted">· {r.key} {st ? intervalLabel(st.interval) : ""}</span></p>
+                    <p className="truncate text-sm font-semibold">{st?.name ?? "Deleted strategy"} <span className="num text-fg-muted">· {r.key}{r.tradeKey && r.tradeKey !== r.key ? ` → ${r.tradeKey.slice(r.tradeKey.indexOf(":") + 1)}` : ""} {st ? intervalLabel(st.interval) : ""}</span></p>
                     <p className="text-[11px] text-fg-muted">Started {formatDateTime(r.startedAt, tz)}{r.lastCheckAt ? ` · last check ${formatDateTime(r.lastCheckAt, tz, true)}` : ""}</p>
                   </div>
                   <div className="flex items-center gap-2">
@@ -290,7 +364,7 @@ export function IndiaPaper() {
         {error ? <StateView state="error" compact title={`${provider ? PROVIDER_LABEL[provider] : "Broker"} quotes failed`} description={error} /> : null}
         <Summary />
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-[340px_minmax(0,1fr)]">
-          <Panel title="Order ticket" eyebrow="NSE · BSE paper"><Ticket /></Panel>
+          <Panel title="Order ticket" eyebrow="NSE · BSE · F&O · MCX paper"><Ticket /></Panel>
           <div className="flex min-w-0 flex-col gap-4">
             <Panel title="Strategy runner" eyebrow="Live signals · paper fills"><Runner /></Panel>
             <Panel title="Blotter" padded={false}><Blotter /></Panel>

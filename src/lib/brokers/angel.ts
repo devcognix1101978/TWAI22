@@ -178,12 +178,28 @@ export class AngelAdapter {
     const index = await scripIndex();
     if (params.underlyings) {
       const today = new Date(Date.now() + 330 * 60_000).toISOString().slice(0, 10);
-      return params.underlyings.map((u) => frontMonth(index, u, today)).filter((x): x is AngelScrip => Boolean(x)).map(toInstrument);
+      const seg = exchange === "NFO" || exchange === "BFO" ? exchange : "MCX";
+      return params.underlyings.map((u) => frontMonth(index, u, today, seg)).filter((x): x is AngelScrip => Boolean(x)).map(toInstrument);
     }
     return (params.symbols ?? [])
       .map((s) => index.bySymbol.get(`${exchange}:${s.toUpperCase()}`))
       .filter((x): x is AngelScrip => Boolean(x))
       .map((r) => ({ ...toInstrument(r), tradingsymbol: r.symbol }));
+  }
+
+  /**
+   * Exchange margin for buying `qty` units (lots × lot size) of a contract, from Angel One's margin calculator.
+   * Returns the total margin in ₹ as computed by Angel One (SPAN + exposure for futures).
+   */
+  async margin(session: BrokerSession, exchange: Exchange, token: number, qty: number, price: number): Promise<number> {
+    const data = await this.call<{ totalMarginRequired?: number | string } | null>("/rest/secure/angelbroking/margin/v1/batch", {
+      method: "POST",
+      jwt: session.accessToken,
+      body: { positions: [{ exchange, qty, price, productType: "CARRYFORWARD", token: String(token), tradeType: "BUY", orderType: price > 0 ? "LIMIT" : "MARKET" }] },
+    });
+    const total = Number(data?.totalMarginRequired);
+    if (!Number.isFinite(total) || total <= 0) throw new BrokerError("Angel One returned no margin for this contract.", 502, "margin_unavailable");
+    return total;
   }
 
   async historical(session: BrokerSession, exchange: Exchange, token: number, interval: string, from: Date, to: Date): Promise<Candle[]> {

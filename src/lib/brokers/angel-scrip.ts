@@ -45,23 +45,29 @@ export function toInstrument(r: AngelScrip): Instrument {
   };
 }
 
-/** Only the rows TradingWave needs: NSE/BSE cash + indices, MCX futures. */
+/** Index futures TradingWave paper-trades (NIFTY, BANKNIFTY on NFO; SENSEX on BFO). */
+export const INDEX_FUTURE_UNDERLYINGS = new Set(["NIFTY", "BANKNIFTY", "SENSEX"]);
+
+/** Only the rows TradingWave needs: NSE/BSE cash + indices, MCX futures, NFO/BFO index futures. */
 export function keepScrip(r: AngelScrip): boolean {
   if (r.exch_seg === "NSE" || r.exch_seg === "BSE") return true;
-  return r.exch_seg === "MCX" && (r.instrumenttype === "FUTCOM" || r.instrumenttype === "FUTIDX");
+  if (r.exch_seg === "MCX") return r.instrumenttype === "FUTCOM" || r.instrumenttype === "FUTIDX";
+  if (r.exch_seg === "NFO" || r.exch_seg === "BFO") return r.instrumenttype === "FUTIDX" && INDEX_FUTURE_UNDERLYINGS.has(r.name.trim().toUpperCase());
+  return false;
 }
 
 export interface ScripIndex {
   /** "NSE:RELIANCE" style keys (Kite-compatible names) → scrip */
   bySymbol: Map<string, AngelScrip>;
-  mcxFutures: Map<string, AngelScrip[]>; // underlying → contracts
+  /** "MCX:GOLD", "NFO:NIFTY", "BFO:SENSEX" → futures contracts */
+  futures: Map<string, AngelScrip[]>;
 }
 
 const norm = (s: string) => s.trim().toUpperCase();
 
 export function buildIndex(rows: AngelScrip[]): ScripIndex {
   const bySymbol = new Map<string, AngelScrip>();
-  const mcxFutures = new Map<string, AngelScrip[]>();
+  const futures = new Map<string, AngelScrip[]>();
   for (const r of rows) {
     if (!keepScrip(r)) continue;
     const ex = r.exch_seg;
@@ -72,20 +78,21 @@ export function buildIndex(rows: AngelScrip[]): ScripIndex {
       if (!bySymbol.has(`NSE:${sym}`)) bySymbol.set(`NSE:${sym}`, r);
     } else if (ex === "BSE") {
       if (!bySymbol.has(`BSE:${sym}`) || r.instrumenttype === "AMXIDX") bySymbol.set(`BSE:${sym}`, r);
-    } else if (ex === "MCX") {
-      bySymbol.set(`MCX:${sym}`, r);
+    } else if (ex === "MCX" || ex === "NFO" || ex === "BFO") {
+      bySymbol.set(`${ex}:${sym}`, r);
       const u = norm(r.name);
-      const list = mcxFutures.get(u) ?? [];
-      list.push(r);
-      mcxFutures.set(u, list);
+      const fk = `${ex}:${u}`;
+      const fl = futures.get(fk) ?? [];
+      fl.push(r);
+      futures.set(fk, fl);
     }
   }
-  return { bySymbol, mcxFutures };
+  return { bySymbol, futures };
 }
 
-/** Nearest non-expired futures contract for an MCX underlying. */
-export function frontMonth(index: ScripIndex, underlying: string, today: string): AngelScrip | null {
-  const list = (index.mcxFutures.get(norm(underlying)) ?? [])
+/** Nearest non-expired futures contract for an underlying on MCX (default), NFO or BFO. */
+export function frontMonth(index: ScripIndex, underlying: string, today: string, exchange: "MCX" | "NFO" | "BFO" = "MCX"): AngelScrip | null {
+  const list = (index.futures.get(`${exchange}:${norm(underlying)}`) ?? [])
     .map((r) => ({ r, exp: parseAngelExpiry(r.expiry) }))
     .filter((x): x is { r: AngelScrip; exp: string } => Boolean(x.exp) && x.exp! >= today)
     .sort((a, b) => (a.exp < b.exp ? -1 : a.exp > b.exp ? 1 : 0));

@@ -39,7 +39,7 @@ export function PaperView() {
           <h1 className="flex items-center gap-2 text-2xl font-semibold">Paper trading <Badge tone="aqua">Simulated</Badge>{killOn ? <Badge tone="bear">Kill switch on</Badge> : null}</h1>
           <p className="text-sm text-fg-secondary">
             {india
-              ? "NSE and BSE stocks in ₹, filled against your broker's live quotes. Long-only, whole shares. Nothing is sent to the exchange."
+              ? "NSE/BSE stocks, NIFTY, BANKNIFTY and SENSEX futures, and MCX futures in ₹, filled on your broker's live quotes with its real margin. Long-only. Nothing is sent to the exchange."
               : "Orders fill against live Binance prices. Spot, long-only, USDT quote. Nothing is sent to an exchange."}
           </p>
         </div>

@@ -11,7 +11,7 @@ export async function GET(req: NextRequest) {
   const auth = await requireAngel();
   if ("response" in auth) return auth.response;
   const exchange = req.nextUrl.searchParams.get("exchange") as Exchange | null;
-  if (!exchange || !["NSE", "BSE", "MCX"].includes(exchange)) return jsonError("exchange must be NSE, BSE or MCX", 400, "bad_request");
+  if (!exchange || !["NSE", "BSE", "MCX", "NFO", "BFO"].includes(exchange)) return jsonError("exchange must be NSE, BSE, MCX, NFO or BFO", 400, "bad_request");
   const underlyings = req.nextUrl.searchParams.get("underlyings");
   const symbols = req.nextUrl.searchParams.get("symbols");
   if (!underlyings && !symbols) return jsonError("Provide underlyings= or symbols=", 400, "bad_request");

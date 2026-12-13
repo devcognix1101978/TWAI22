@@ -12,7 +12,11 @@ const ROWS: AngelScrip[] = [
   row({ token: "2", symbol: "GOLD05DEC26FUT", name: "GOLD", exch_seg: "MCX", instrumenttype: "FUTCOM", expiry: "05DEC2026" }),
   row({ token: "3", symbol: "GOLD05APR27FUT", name: "GOLD", exch_seg: "MCX", instrumenttype: "FUTCOM", expiry: "05APR2027" }),
   row({ token: "4", symbol: "GOLD27JAN27C150000", name: "GOLD", exch_seg: "MCX", instrumenttype: "OPTFUT", expiry: "27JAN2027" }),
-  row({ token: "5", symbol: "NIFTY30DEC26FUT", name: "NIFTY", exch_seg: "NFO", instrumenttype: "FUTIDX", expiry: "30DEC2026" }),
+  row({ token: "5", symbol: "NIFTY30DEC26FUT", name: "NIFTY", exch_seg: "NFO", instrumenttype: "FUTIDX", expiry: "30DEC2026", lotsize: "65" }),
+  row({ token: "6", symbol: "NIFTY30DEC26C26000", name: "NIFTY", exch_seg: "NFO", instrumenttype: "OPTIDX", expiry: "30DEC2026" }),
+  row({ token: "7", symbol: "FINNIFTY30DEC26FUT", name: "FINNIFTY", exch_seg: "NFO", instrumenttype: "FUTIDX", expiry: "30DEC2026" }),
+  row({ token: "8", symbol: "SENSEX31DEC26FUT", name: "SENSEX", exch_seg: "BFO", instrumenttype: "FUTIDX", expiry: "31DEC2026", lotsize: "20" }),
+  row({ token: "9", symbol: "RELIANCE30DEC26FUT", name: "RELIANCE", exch_seg: "NFO", instrumenttype: "FUTSTK", expiry: "30DEC2026" }),
 ];
 
 describe("Angel One instrument master", () => {
@@ -30,7 +34,15 @@ describe("Angel One instrument master", () => {
 
   it("drops options and other segments", () => {
     expect(idx.bySymbol.has("MCX:GOLD27JAN27C150000")).toBe(false);
-    expect(idx.bySymbol.has("NFO:NIFTY30DEC26FUT")).toBe(false);
+    expect(idx.bySymbol.has("NFO:NIFTY30DEC26C26000")).toBe(false);
+    expect(idx.bySymbol.has("NFO:FINNIFTY30DEC26FUT")).toBe(false);
+    expect(idx.bySymbol.has("NFO:RELIANCE30DEC26FUT")).toBe(false);
+  });
+
+  it("keeps NIFTY/BANKNIFTY/SENSEX index futures for paper trading", () => {
+    expect(frontMonth(idx, "NIFTY", "2026-12-13", "NFO")?.symbol).toBe("NIFTY30DEC26FUT");
+    expect(frontMonth(idx, "SENSEX", "2026-12-13", "BFO")?.lotsize).toBe("20");
+    expect(frontMonth(idx, "NIFTY", "2026-12-31", "NFO")).toBeNull();
   });
 
   it("picks the nearest unexpired MCX future", () => {
