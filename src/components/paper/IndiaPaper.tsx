@@ -1,6 +1,6 @@
 "use client";
 import Link from "next/link";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Badge, Button, Input, Panel, PriceCell, Select, StateView, Table, Tabs, tabPanelProps, type Column, useToast } from "@/components/ui";
 import { cn } from "@/components/ui/cn";
 import { AsOf } from "@/components/common/AsOf";
@@ -8,16 +8,16 @@ import { BrokerGate } from "@/components/common/BrokerGate";
 import { indiaSymbols } from "@/lib/data/india-history";
 import { formatDateTime, formatINR, formatPercent, formatSigned } from "@/lib/format";
 import { useNow } from "@/lib/hooks/useNow";
-import { uid } from "@/lib/id";
 import { intervalLabel } from "@/lib/market/types";
 import { STALE_PRICE_MS, valuePortfolio, type Fill, type LivePrice, type OrderType, type PaperOrder, type Position, type Side } from "@/lib/paper/engine";
 import { indiaLivePrice, parseExchangeTime, isTradableIndia, type PaperExchange } from "@/lib/paper/india";
 import { MCX_SPECS, marginLooksRight, paperSpec, type PaperContract } from "@/lib/paper/contracts";
-import { buildOrder, fetchMarginPerLot, resolvePaperContract } from "@/lib/paper/resolve";
+import { fetchMarginPerLot, resolvePaperContract } from "@/lib/paper/resolve";
+import type { BookAction } from "@/lib/paper/indiaBook";
 import { sessionStatus } from "@/lib/market/calendar";
 import { PROVIDER_LABEL, useBroker } from "@/lib/store/broker";
 import { useIndiaQuotes } from "@/lib/store/indiaQuotes";
-import { usePaperIndia, type StrategyRun } from "@/lib/store/paperIndia";
+import { usePaperIndia } from "@/lib/store/paperIndia";
 import { useSettings } from "@/lib/store/settings";
 import { useStrategies } from "@/lib/store/strategies";
 import { conditionLabel, isIndiaVenue } from "@/lib/strategy/types";
@@ -38,8 +38,26 @@ function usePrices() {
   }, [quotes, receivedAt]);
 }
 
+/** Send an action to the India book (server or local) and report failures. */
+function useIndiaAct() {
+  const provider = useBroker((s) => s.status?.india.provider) ?? "angel";
+  const act = usePaperIndia((s) => s.act);
+  const { push } = useToast();
+  return useCallback(
+    async (a: BookAction) => {
+      try {
+        return await act(provider, a);
+      } catch (e) {
+        push({ tone: "error", title: "Paper account", body: (e as Error).message });
+        return {};
+      }
+    },
+    [act, provider, push],
+  );
+}
+
 function Summary() {
-  const state = usePaperIndia((s) => s.state);
+  const state = usePaperIndia((s) => s.book.state);
   const { marks } = usePrices();
   const now = useNow(1000) ?? Date.now();
   const v = valuePortfolio(state, marks, now);
@@ -99,12 +117,12 @@ function Ticket() {
   const [margin, setMargin] = useState<{ kind: "idle" } | { kind: "loading" } | { kind: "ok"; perLot: number } | { kind: "error"; message: string }>({ kind: "idle" });
   const [sym, symExchange] = kind === "stock" ? [stock, exchange as string] : kind === "index" ? [index.slice(4), index.slice(0, 3)] : [mcx, "MCX"];
   const setFocus = useIndiaQuotes((s) => s.setFocus);
-  const upsertContract = usePaperIndia((s) => s.upsertContract);
+  const doAct = useIndiaAct();
+  const [placing, setPlacing] = useState(false);
   const c = contract.kind === "ok" ? contract.c : null;
   const quote = useIndiaQuotes((s) => (c ? s.quotes[c.key] : undefined));
   const at = useIndiaQuotes((s) => (c ? s.receivedAt[c.key] : undefined));
-  const submit = usePaperIndia((s) => s.submit);
-  const kill = usePaperIndia((s) => s.state.killSwitch);
+  const kill = usePaperIndia((s) => s.book.state.killSwitch);
   const { push } = useToast();
   const now = useNow(1000) ?? Date.now();
 
@@ -119,7 +137,6 @@ function Ticket() {
     resolvePaperContract(provider, symExchange, sym)
       .then((r) => {
         if (!alive) return;
-        upsertContract(r);
         setContract({ kind: "ok", c: r });
         setFocus(r.key);
         if (r.kind === "future") {
@@ -134,7 +151,7 @@ function Ticket() {
       alive = false;
       setFocus(null);
     };
-  }, [provider, symExchange, sym, setFocus, upsertContract]);
+  }, [provider, symExchange, sym, setFocus]);
   useEffect(() => setPx(""), [sym, type]);
 
   const live = indiaLivePrice(quote, at ?? 0);
@@ -145,14 +162,12 @@ function Ticket() {
   const marginOk = c?.kind !== "future" || (margin.kind === "ok" && (!quote || marginLooksRight(margin.perLot, quote.lastPrice, c.pointValue)));
   const isFuture = c?.kind === "future";
 
-  const onSubmit = () => {
+  const onSubmit = async () => {
     if (!c) return;
-    const id = uid("pi_");
-    submit(
-      buildOrder(c, { id, side, type, qty: q, limitPrice: type === "limit" ? Number(px) : undefined, stopPrice: type === "stop" ? Number(px) : undefined, marginPerLot: margin.kind === "ok" ? margin.perLot : undefined }),
-      live,
-    );
-    const o = usePaperIndia.getState().state.orders.find((x) => x.id === id);
+    setPlacing(true);
+    const { orderId } = await doAct({ type: "order", req: { contract: c, side, type, qty: q, limitPrice: type === "limit" ? Number(px) : undefined, stopPrice: type === "stop" ? Number(px) : undefined } });
+    setPlacing(false);
+    const o = usePaperIndia.getState().book.state.orders.find((x) => x.id === orderId);
     if (!o) return;
     const what = `${q}${isFuture ? " lot(s)" : ""} ${c.tradingsymbol}`;
     if (o.status === "rejected") push({ tone: "error", title: "Order rejected", body: o.reason });
@@ -162,7 +177,7 @@ function Ticket() {
   };
 
   return (
-    <form className="flex flex-col gap-3" onSubmit={(e) => { e.preventDefault(); onSubmit(); }} aria-label="India paper order ticket">
+    <form className="flex flex-col gap-3" onSubmit={(e) => { e.preventDefault(); void onSubmit(); }} aria-label="India paper order ticket">
       <Tabs idBase="ikind" label="Instrument" size="sm" controlsPanels={false} value={kind} onChange={(v) => setKind(v as TicketKind)} items={[{ id: "stock", label: "Stocks" }, { id: "index", label: "Index futures" }, { id: "mcx", label: "MCX futures" }]} />
       {kind === "stock" ? (
         <div className="grid grid-cols-[90px_minmax(0,1fr)] gap-2">
@@ -216,7 +231,7 @@ function Ticket() {
       </p>
       {kill ? <Badge tone="bear">Kill switch engaged — orders blocked</Badge> : null}
       {type === "market" && c && !fresh ? <p className="text-[12px] text-warn">No live trade right now (market closed or contract idle), so market orders will be rejected. Limit and stop orders can wait for the open.</p> : null}
-      <Button type="submit" variant="primary" disabled={!c || !(q > 0) || (type !== "market" && !(Number(px) > 0)) || (side === "buy" && !marginOk)}>Place paper {side} order</Button>
+      <Button type="submit" variant="primary" disabled={placing || !c || !(q > 0) || (type !== "market" && !(Number(px) > 0)) || (side === "buy" && !marginOk)}>Place paper {side} order</Button>
       <p className="text-[11px] text-fg-muted">Paper only. Priced from your broker&apos;s live quotes{isFuture ? " with its real margin" : ""}; no order is sent to the exchange.</p>
     </form>
   );
@@ -225,12 +240,11 @@ function Ticket() {
 const STATUS_TONE = { open: "info", filled: "bull", cancelled: "neutral", rejected: "bear" } as const;
 
 function Blotter() {
-  const state = usePaperIndia((s) => s.state);
-  const contracts = usePaperIndia((s) => s.contracts);
-  const cancel = usePaperIndia((s) => s.cancel);
-  const submit = usePaperIndia((s) => s.submit);
+  const state = usePaperIndia((s) => s.book.state);
+  const contracts = usePaperIndia((s) => s.book.contracts);
+  const doAct = useIndiaAct();
   const tz = useSettings((s) => s.tz);
-  const { live, marks } = usePrices();
+  const { marks } = usePrices();
   const { push } = useToast();
   const [tab, setTab] = useState("positions");
   const positions = Object.values(state.positions).filter((p) => p.qty > 0);
@@ -244,11 +258,10 @@ function Blotter() {
     { key: "m", header: "LTP", align: "right", cell: (p) => { const m = mark(p); return m === null ? <Badge tone="warn">no quote</Badge> : <PriceCell value={m} decimals={2} reference={p.avgPrice} />; } },
     { key: "u", header: "Unrealised", align: "right", sortValue: (p) => p.qty * (p.multiplier ?? 1) * ((mark(p) ?? p.avgPrice) - p.avgPrice), cell: (p) => { const m = mark(p) ?? p.avgPrice; const u = p.qty * (p.multiplier ?? 1) * (m - p.avgPrice); return <span className={cn("num", u > 0 ? "text-bull" : u < 0 ? "text-bear" : "")}>{formatSigned(u)} <span className="text-[11px]">({formatPercent(m / p.avgPrice - 1)})</span></span>; } },
     { key: "x", header: <span className="sr-only">Actions</span>, align: "right", cell: (p) => (
-      <Button size="sm" variant="outline" onClick={() => {
-        const id = uid("pi_");
-        const c = contracts[p.symbol];
-        submit(c ? buildOrder(c, { id, side: "sell", type: "market", qty: p.qty }) : { id, symbol: p.symbol, side: "sell", type: "market", qty: p.qty }, live[p.symbol] ?? null);
-        const o = usePaperIndia.getState().state.orders.find((x) => x.id === id);
+      <Button size="sm" variant="outline" onClick={async () => {
+        const c = contracts[p.symbol] ?? { key: p.symbol, kind: "equity" as const, exchange: p.symbol.slice(0, p.symbol.indexOf(":")), tradingsymbol: p.symbol.slice(p.symbol.indexOf(":") + 1), token: 0, underlying: p.symbol.slice(p.symbol.indexOf(":") + 1), expiry: null, brokerLot: 1, pointValue: 1 };
+        const { orderId } = await doAct({ type: "order", req: { contract: c, side: "sell", type: "market", qty: p.qty } });
+        const o = usePaperIndia.getState().book.state.orders.find((x) => x.id === orderId);
         push(o?.status === "filled" ? { tone: "success", title: `Closed ${p.symbol}`, body: `at ${formatINR(o.fillPrice)}` } : { tone: "error", title: "Close rejected", body: o?.reason });
       }}>Close</Button>
     ) },
@@ -262,7 +275,7 @@ function Blotter() {
     { key: "p", header: "Price", align: "right", hideBelow: "md", cell: (o) => <span className="num">{formatINR(o.fillPrice ?? o.limitPrice ?? o.stopPrice ?? null)}</span> },
     { key: "st", header: "Status", cell: (o) => <span title={o.reason}><Badge tone={STATUS_TONE[o.status]}>{o.status}</Badge></span> },
     { key: "r", header: "Note", hideBelow: "lg", cell: (o) => <span className="text-[12px] text-fg-muted">{o.reason ?? ""}</span> },
-    { key: "x", header: <span className="sr-only">Actions</span>, align: "right", cell: (o) => (o.status === "open" ? <Button size="sm" variant="ghost" onClick={() => cancel(o.id)}>Cancel</Button> : null) },
+    { key: "x", header: <span className="sr-only">Actions</span>, align: "right", cell: (o) => (o.status === "open" ? <Button size="sm" variant="ghost" onClick={() => void doAct({ type: "cancel", id: o.id })}>Cancel</Button> : null) },
   ];
   const fillCols: Column<Fill>[] = [
     { key: "t", header: "Time", sortValue: (f) => f.time, cell: (f) => <span className="num text-[12px]">{formatDateTime(f.time, tz, true)}</span> },
@@ -293,10 +306,8 @@ const EVENT_TONE = { info: "text-fg-muted", trade: "text-brand-aqua-text", warn:
 
 function Runner() {
   const strategies = useStrategies((s) => s.strategies);
-  const runs = usePaperIndia((s) => s.runs);
-  const startRun = usePaperIndia((s) => s.startRun);
-  const stopRun = usePaperIndia((s) => s.stopRun);
-  const removeRun = usePaperIndia((s) => s.removeRun);
+  const runs = usePaperIndia((s) => s.book.runs);
+  const doAct = useIndiaAct();
   const tz = useSettings((s) => s.tz);
   const eligible = strategies.filter((s) => isIndiaVenue(s.venue) && isTradableIndia(s.venue.toUpperCase(), s.symbol));
   const [pick, setPick] = useState("");
@@ -305,12 +316,23 @@ function Runner() {
 
   const start = () => {
     if (!chosen) return;
-    const run: StrategyRun = { id: uid("run_"), strategyId: chosen.id, key: `${chosen.venue.toUpperCase()}:${chosen.symbol}`, tradeKey: null, status: "running", startedAt: Date.now(), lastBarTime: null, lastCheckAt: null, events: [{ t: Date.now(), level: "info", msg: "Started" }] };
-    startRun(run);
+    void doAct({ type: "startRun", strategy: chosen });
   };
+
+  const mode = usePaperIndia((s) => s.mode);
+  const blocked = usePaperIndia((s) => s.book.blocked);
+  const tickAt = usePaperIndia((s) => s.book.tickAt);
+  const tickBy = usePaperIndia((s) => s.book.tickBy);
+  const syncError = usePaperIndia((s) => s.syncError);
 
   return (
     <div className="flex flex-col gap-3">
+      <div className="flex flex-wrap items-center gap-2 text-[12px]">
+        {mode === "server" ? <Badge tone="bull">Runs on the server · tab can be closed</Badge> : mode === "local" ? <Badge tone="warn">Runs in this tab only</Badge> : null}
+        {tickAt ? <span className="text-fg-muted">Last step {formatDateTime(tickAt, tz, true)} ({tickBy === "server" ? "server" : "this tab"})</span> : null}
+      </div>
+      {blocked ? <StateView state="disconnected" compact title="Runner paused" description={blocked} /> : null}
+      {syncError ? <p className="text-[12px] text-bear" role="alert">{syncError}</p> : null}
       {eligible.length === 0 ? (
         <StateView state="empty" compact title="No Indian strategies yet"
           description="Create a strategy on an NSE/BSE stock, NIFTY, BANKNIFTY, SENSEX or an MCX commodity to run it here on live prices."
@@ -336,7 +358,7 @@ function Runner() {
                   </div>
                   <div className="flex items-center gap-2">
                     <Badge tone={r.status === "running" ? "aqua" : "neutral"}>{r.status}</Badge>
-                    {r.status === "running" ? <Button size="sm" variant="outline" onClick={() => stopRun(r.id, "Stopped by you")}>Stop</Button> : <Button size="sm" variant="ghost" onClick={() => removeRun(r.id)}>Remove</Button>}
+                    {r.status === "running" ? <Button size="sm" variant="outline" onClick={() => void doAct({ type: "stopRun", id: r.id, why: "Stopped by you" })}>Stop</Button> : <Button size="sm" variant="ghost" onClick={() => void doAct({ type: "removeRun", id: r.id })}>Remove</Button>}
                   </div>
                 </div>
                 {r.events.length ? (

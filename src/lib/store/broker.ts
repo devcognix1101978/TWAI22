@@ -15,6 +15,8 @@ export interface ServerStatus {
   angel: BrokerLinkStatus;
   /** The broker currently feeding NSE / BSE / MCX (null when none is configured). */
   india: BrokerLinkStatus & { provider: IndiaProvider | null };
+  /** Server-side India paper book (Redis + cron) is configured. */
+  paperServer?: boolean;
   gemini: { configured: boolean; model: string | null };
   checkedAt: number;
 }

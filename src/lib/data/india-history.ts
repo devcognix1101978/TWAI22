@@ -25,7 +25,7 @@ const NATIVE: Partial<Record<Interval, string>> = {
 };
 
 /** Timeframes built from real broker bars: base interval and how bars are grouped. */
-const DERIVED: Partial<Record<Interval, { base: Interval; group: "hours2" | "hours4" | "week" | "month" }>> = {
+export const DERIVED: Partial<Record<Interval, { base: Interval; group: "hours2" | "hours4" | "week" | "month" }>> = {
   "2h": { base: "1h", group: "hours2" },
   "4h": { base: "1h", group: "hours4" },
   "1w": { base: "1d", group: "week" },

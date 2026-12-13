@@ -3,6 +3,7 @@ import { NextResponse } from "next/server";
 import { angel } from "@/lib/brokers/angel";
 import { kite } from "@/lib/brokers/kite";
 import { ANGEL_COOKIE, KITE_COOKIE, unsealSession } from "@/lib/brokers/session";
+import { serverPaperEnabled } from "@/lib/server/paperIndia";
 
 export const dynamic = "force-dynamic";
 
@@ -38,6 +39,7 @@ export async function GET() {
         userName: active?.userName ?? null,
         liveOrdersEnabled: Boolean(active?.liveOrdersEnabled),
       },
+      paperServer: serverPaperEnabled(),
       gemini: { configured: geminiConfigured, model: geminiConfigured ? process.env.GEMINI_MODEL || "gemini-2.5-flash" : null },
     },
     { headers: { "Cache-Control": "no-store" } },

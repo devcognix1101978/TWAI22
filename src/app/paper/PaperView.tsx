@@ -1,6 +1,7 @@
 "use client";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useState } from "react";
+import { useBroker } from "@/lib/store/broker";
 import { Badge, Button, Input, Modal, Panel, StateView, Tabs, tabPanelProps } from "@/components/ui";
 import { IndiaPaper } from "@/components/paper/IndiaPaper";
 import { usePaperIndia } from "@/lib/store/paperIndia";
@@ -17,9 +18,10 @@ export function PaperView() {
   const mounted = useMounted();
   const market = params.get("market") === "india" ? "india" : "crypto";
   const reset = usePaper((s) => s.reset);
-  const resetIndia = usePaperIndia((s) => s.reset);
+  const actIndia = usePaperIndia((s) => s.act);
+  const indiaProvider = useBroker((s) => s.status?.india.provider) ?? "angel";
   const kill = usePaper((s) => s.state.killSwitch);
-  const killIndia = usePaperIndia((s) => s.state.killSwitch);
+  const killIndia = usePaperIndia((s) => s.book.state.killSwitch);
   const [confirm, setConfirm] = useState(false);
   const [cash, setCash] = useState("100000");
   const setMarket = (m: string) => {
@@ -71,7 +73,7 @@ export function PaperView() {
         title={india ? "Reset India paper account?" : "Reset paper account?"}
         description={india ? "Clears all India paper orders, positions and fills, stops running strategies, and restarts with the cash below." : "Clears all paper orders, positions and fills, and restarts with the cash below."}
         size="sm"
-        footer={<><Button onClick={() => setConfirm(false)}>Cancel</Button><Button variant="danger" onClick={() => { const c = Math.max(100, Number(cash) || (india ? 1_000_000 : 100_000)); if (india) resetIndia(c); else reset(c); setConfirm(false); }}>Reset</Button></>}
+        footer={<><Button onClick={() => setConfirm(false)}>Cancel</Button><Button variant="danger" onClick={() => { const c = Math.max(100, Number(cash) || (india ? 1_000_000 : 100_000)); if (india) void actIndia(indiaProvider, { type: "reset", cash: c }); else reset(c); setConfirm(false); }}>Reset</Button></>}
       >
         <Input label={india ? "Starting cash (₹)" : "Starting cash (USDT)"} mono type="number" min={100} value={cash} onChange={(e) => setCash(e.target.value)} />
       </Modal>

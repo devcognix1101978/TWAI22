@@ -1,96 +1,120 @@
 "use client";
+/**
+ * India paper account in the browser. Two modes:
+ *  - server: the book lives on the server (Redis) and runs every minute even with the tab closed; this store
+ *    mirrors it, sends actions to /api/paper/india and nudges /tick while the tab is open.
+ *  - local: no server storage configured; the book lives in localStorage and runs only while a tab is open.
+ */
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
-import { cancelOrder, matchOnPrice, setKillSwitch, submitOrder, type LivePrice, type NewOrder, type PaperState, type RiskLimits } from "@/lib/paper/engine";
-import { createIndiaPaperState } from "@/lib/paper/india";
-import type { PaperContract } from "@/lib/paper/contracts";
+import type { IndiaProvider } from "@/lib/data/india-history";
+import { applyAction, emptyBook, tickBook, type BookAction, type IndiaBook, type StrategyRun } from "@/lib/paper/indiaBook";
+import { clientDeps } from "@/lib/paper/resolve";
+import type { Strategy } from "@/lib/strategy/types";
 
-export interface RunnerEvent {
-  t: number;
-  level: "info" | "trade" | "warn" | "error";
-  msg: string;
-}
-
-/** A saved strategy running on live broker data against the India paper account (only while a TWAI tab is open). */
-export interface StrategyRun {
-  id: string;
-  strategyId: string;
-  /** Strategy's own symbol, "NSE:NIFTY 50" or "MCX:GOLD": its candles drive the signals. */
-  key: string;
-  /** What the run trades: same as key for stocks, the current futures contract ("NFO:NIFTY29DEC26FUT") otherwise. */
-  tradeKey: string | null;
-  status: "running" | "stopped";
-  startedAt: number;
-  stoppedAt?: number;
-  /** Last closed bar already acted on (unix sec). Signals only fire on bars that close after this. */
-  lastBarTime: number | null;
-  lastCheckAt: number | null;
-  events: RunnerEvent[];
-}
+export type { RunnerEvent, StrategyRun } from "@/lib/paper/indiaBook";
+export type PaperMode = "unknown" | "local" | "server";
 
 interface Store {
-  state: PaperState;
-  runs: StrategyRun[];
-  contracts: Record<string, PaperContract>;
-  upsertContract: (c: PaperContract) => void;
-  submit: (o: NewOrder, live: LivePrice | null) => void;
-  cancel: (id: string) => void;
-  onPrice: (symbol: string, price: number) => void;
-  setKill: (on: boolean) => void;
-  setLimits: (l: Partial<RiskLimits>) => void;
-  reset: (cash?: number) => void;
-  startRun: (run: StrategyRun) => void;
-  stopRun: (id: string, why?: string) => void;
-  removeRun: (id: string) => void;
-  patchRun: (id: string, patch: Partial<StrategyRun>) => void;
-  logRun: (id: string, ev: Omit<RunnerEvent, "t">) => void;
+  book: IndiaBook;
+  mode: PaperMode;
+  angelOnServer: boolean;
+  syncError: string | null;
+  /** Local book kept aside when switching to server mode (imported once if the server is empty). */
+  setMode: (m: PaperMode) => void;
+  load: () => Promise<void>;
+  act: (provider: IndiaProvider, a: BookAction) => Promise<{ orderId?: string }>;
+  tick: (provider: IndiaProvider, opts: { extraKeys?: string[]; strategyFor?: (r: StrategyRun) => Strategy | undefined }) => Promise<void>;
 }
 
-const MAX_EVENTS = 60;
+async function post<T>(url: string, body: unknown): Promise<T> {
+  const res = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), cache: "no-store" });
+  const json = (await res.json().catch(() => ({}))) as T & { error?: { message: string } };
+  if (!res.ok) throw new Error(json.error?.message ?? `HTTP ${res.status}`);
+  return json;
+}
+
+let localBusy: Promise<unknown> = Promise.resolve();
 
 export const usePaperIndia = create<Store>()(
   persist(
-    (set) => ({
-      state: createIndiaPaperState(),
-      runs: [],
-      contracts: {},
-      upsertContract: (c) => set((s) => ({ contracts: { ...s.contracts, [c.key]: c } })),
-      submit: (o, live) => set((s) => ({ state: submitOrder(s.state, o, live, Date.now()) })),
-      cancel: (id) => set((s) => ({ state: cancelOrder(s.state, id, Date.now()) })),
-      onPrice: (symbol, price) =>
-        set((s) => (s.state.orders.some((o) => o.status === "open" && o.symbol === symbol) ? { state: matchOnPrice(s.state, symbol, price, Date.now()) } : s)),
-      setKill: (on) => set((s) => ({ state: setKillSwitch(s.state, on, Date.now()) })),
-      setLimits: (l) => set((s) => ({ state: { ...s.state, limits: { ...s.state.limits, ...l } } })),
-      reset: (cash) => set((s) => ({ state: createIndiaPaperState(cash), runs: s.runs.map((r) => (r.status === "running" ? { ...r, status: "stopped", stoppedAt: Date.now() } : r)) })),
-      startRun: (run) => set((s) => ({ runs: [run, ...s.runs.filter((r) => r.id !== run.id)] })),
-      stopRun: (id, why) =>
-        set((s) => ({
-          runs: s.runs.map((r) =>
-            r.id === id && r.status === "running"
-              ? { ...r, status: "stopped", stoppedAt: Date.now(), events: [{ t: Date.now(), level: "info" as const, msg: why ?? "Stopped" }, ...r.events].slice(0, MAX_EVENTS) }
-              : r,
-          ),
-        })),
-      removeRun: (id) => set((s) => ({ runs: s.runs.filter((r) => r.id !== id) })),
-      patchRun: (id, patch) => set((s) => ({ runs: s.runs.map((r) => (r.id === id ? { ...r, ...patch } : r)) })),
-      logRun: (id, ev) => set((s) => ({ runs: s.runs.map((r) => (r.id === id ? { ...r, events: [{ t: Date.now(), ...ev }, ...r.events].slice(0, MAX_EVENTS) } : r)) })),
+    (set, get) => ({
+      book: emptyBook(),
+      mode: "unknown",
+      angelOnServer: false,
+      syncError: null,
+      setMode: (mode) => set({ mode }),
+      load: async () => {
+        if (get().mode !== "server") return;
+        const res = await fetch("/api/paper/india", { cache: "no-store" });
+        const body = (await res.json().catch(() => ({}))) as { book?: IndiaBook | null; angelOnServer?: boolean; error?: { message: string } };
+        if (!res.ok) {
+          set({ syncError: body.error?.message ?? `HTTP ${res.status}` });
+          return;
+        }
+        if (!body.book) {
+          // First use of the server account: bring this browser's local account across once.
+          const local = get().book;
+          const has = local.state.orders.length > 0 || local.runs.length > 0;
+          const out = await post<{ book: IndiaBook }>("/api/paper/india", { import: has ? local : emptyBook() });
+          set({ book: out.book, angelOnServer: Boolean(body.angelOnServer), syncError: null });
+          return;
+        }
+        set({ book: body.book, angelOnServer: Boolean(body.angelOnServer), syncError: null });
+      },
+      act: async (provider, a) => {
+        if (get().mode === "server") {
+          const out = await post<{ book: IndiaBook; orderId: string | null }>("/api/paper/india", { action: a });
+          set({ book: out.book, syncError: null });
+          return { orderId: out.orderId ?? undefined };
+        }
+        const run = async () => {
+          const r = await applyAction(get().book, clientDeps(provider), a, Date.now());
+          set({ book: { ...r.book, rev: get().book.rev + 1 } });
+          return { orderId: r.orderId };
+        };
+        const p = localBusy.then(run, run);
+        localBusy = p.catch(() => undefined);
+        return p;
+      },
+      tick: async (provider, opts) => {
+        if (get().mode === "server") {
+          try {
+            const out = await post<{ book: IndiaBook; angelOnServer: boolean }>("/api/paper/india/tick", { extraKeys: opts.extraKeys ?? [] });
+            set({ book: out.book, angelOnServer: out.angelOnServer, syncError: null });
+          } catch (e) {
+            set({ syncError: (e as Error).message });
+          }
+          return;
+        }
+        if (get().mode !== "local") return;
+        const run = async () => {
+          try {
+            const b = await tickBook(get().book, clientDeps(provider), Date.now(), { by: "browser", extraKeys: opts.extraKeys, strategyFor: opts.strategyFor });
+            set({ book: { ...b, blocked: null }, syncError: null });
+          } catch (e) {
+            set({ syncError: (e as Error).message });
+          }
+        };
+        const p = localBusy.then(run, run);
+        localBusy = p.catch(() => undefined);
+        await p;
+      },
     }),
     {
       name: "twai.paper.india",
-      version: 2,
+      version: 3,
+      partialize: (s) => ({ book: s.book }),
       migrate: (persisted, from) => {
-        const p = persisted as Partial<Store> & { runs?: StrategyRun[] };
-        if (from < 2) return { ...p, contracts: {}, runs: (p.runs ?? []).map((r) => ({ ...r, tradeKey: r.tradeKey ?? null })) } as Store;
-        return p as Store;
+        const p = (persisted ?? {}) as Record<string, unknown>;
+        if (from < 3) {
+          const b = emptyBook();
+          const state = (p.state as IndiaBook["state"]) ?? b.state;
+          const runs = ((p.runs as StrategyRun[]) ?? []).map((r) => ({ ...r, tradeKey: r.tradeKey ?? null }));
+          return { book: { ...b, state, runs, contracts: (p.contracts as IndiaBook["contracts"]) ?? {} } };
+        }
+        return p as { book: IndiaBook };
       },
     },
   ),
 );
-
-export function indiaWatchKeys(state: PaperState, runs: StrategyRun[]): string[] {
-  const s = new Set<string>();
-  for (const o of state.orders) if (o.status === "open") s.add(o.symbol);
-  for (const p of Object.values(state.positions)) if (p.qty > 0) s.add(p.symbol);
-  for (const r of runs) if (r.status === "running" && r.tradeKey) s.add(r.tradeKey);
-  return Array.from(s).sort();
-}

@@ -123,7 +123,7 @@ export interface NewOrder {
   marginPerUnit?: number;
 }
 
-function reject(state: PaperState, o: NewOrder, now: number, reason: string): PaperState {
+export function reject(state: PaperState, o: NewOrder, now: number, reason: string): PaperState {
   const order: PaperOrder = { ...o, status: "rejected", createdAt: now, updatedAt: now, reason };
   return { ...state, orders: [order, ...state.orders] };
 }

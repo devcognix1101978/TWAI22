@@ -2,6 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { angel } from "@/lib/brokers/angel";
 import { ANGEL_COOKIE, sealSession } from "@/lib/brokers/session";
 import { brokerErrorResponse, jsonError } from "@/lib/brokers/route-helpers";
+import { saveAngelSession } from "@/lib/server/paperIndia";
 
 export const dynamic = "force-dynamic";
 
@@ -32,6 +33,7 @@ export async function POST(req: NextRequest) {
     } catch {
       return jsonError("Server needs SESSION_SECRET set to keep a broker session.", 503, "not_configured");
     }
+    await saveAngelSession(session).catch(() => undefined);
     const res = NextResponse.json({ ok: true, userName: session.userName }, { headers: { "Cache-Control": "no-store" } });
     res.cookies.set(ANGEL_COOKIE, sealed, {
       httpOnly: true,

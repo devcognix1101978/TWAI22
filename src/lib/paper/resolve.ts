@@ -1,9 +1,9 @@
 "use client";
 /** Client helpers: resolve what a symbol trades as on paper, and fetch real margin from the broker. */
-import type { Instrument } from "@/lib/brokers/types";
-import type { IndiaProvider } from "@/lib/data/india-history";
+import type { BrokerQuote, Instrument } from "@/lib/brokers/types";
+import { fetchIndiaHistory, type IndiaExchange, type IndiaProvider } from "@/lib/data/india-history";
 import { futurePointValue, paperSpec, type PaperContract } from "./contracts";
-import type { NewOrder, OrderType, Side } from "./engine";
+import type { TickDeps } from "./indiaBook";
 
 async function getJson<T>(url: string): Promise<T> {
   const res = await fetch(url, { cache: "no-store" });
@@ -50,13 +50,17 @@ export async function fetchMarginPerLot(provider: IndiaProvider, c: PaperContrac
   return margin / lots;
 }
 
-/** Build the engine order for a contract (futures carry point value and margin). */
-export function buildOrder(c: PaperContract, o: { id: string; side: Side; type: OrderType; qty: number; limitPrice?: number; stopPrice?: number; marginPerLot?: number }): NewOrder {
-  const base: NewOrder = { id: o.id, symbol: c.key, side: o.side, type: o.type, qty: o.qty, limitPrice: o.limitPrice, stopPrice: o.stopPrice };
-  if (c.kind === "future") return { ...base, multiplier: c.pointValue, marginPerUnit: o.side === "buy" ? o.marginPerLot : undefined };
-  return base;
-}
-
-export function todayIst(now = Date.now()): string {
-  return new Date(now + 330 * 60_000).toISOString().slice(0, 10);
+/** Browser-side data access for the India book (local mode): everything through this app's broker routes. */
+export function clientDeps(provider: IndiaProvider): TickDeps {
+  return {
+    quotes: async (keys) => {
+      if (!keys.length) return {};
+      const q = keys.map((k) => `i=${encodeURIComponent(k)}`).join("&");
+      const { quotes } = await getJson<{ quotes: Record<string, BrokerQuote> }>(`/api/broker/${provider}/quote?${q}`);
+      return quotes;
+    },
+    history: async (exchange, symbol, st, bars) => (await fetchIndiaHistory(provider, exchange as IndiaExchange, symbol, st.interval, bars)).candles,
+    resolve: (exchange, symbol) => resolvePaperContract(provider, exchange, symbol),
+    marginPerLot: (c, lots) => fetchMarginPerLot(provider, c, lots),
+  };
 }
